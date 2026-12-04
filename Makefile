@@ -24,7 +24,7 @@ else
 endif
 LIBS := -lutil
 
-.PHONY: all mac test clean font asan device dist
+.PHONY: all mac test clean font asan device dist ubsan-arm
 all: mac
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
@@ -74,3 +74,11 @@ device:
 	docker build -q --platform linux/arm/v7 -t $(DOCKER_IMG) device
 	docker run --rm --platform linux/arm/v7 -v "$(CURDIR)":/src $(DOCKER_IMG) sh /src/device/build.sh
 dist: device
+
+# Same hostile-input tests on 32-bit ARMv7 with signed-overflow trapping (long is 32-bit there).
+ubsan-arm:
+	docker run --rm --platform linux/arm/v7 -v "$(CURDIR)":/src $(DOCKER_IMG) sh -c '\
+	  cd /src && gcc -std=c11 -O1 -w -D_DEFAULT_SOURCE -Isrc -Ithird_party/libvterm/include \
+	  -fsanitize=signed-integer-overflow,shift,bounds -fsanitize-undefined-trap-on-error \
+	  -o /tmp/ubsan tests/test_main.c tests/test_vterm_hostile.c src/vtscreen.c third_party/libvterm/src/*.c \
+	  && for t in csi_ c1_ rep_ vts_finish; do /tmp/ubsan $$t || exit 1; done'

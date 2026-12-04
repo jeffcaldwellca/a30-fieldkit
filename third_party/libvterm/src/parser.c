@@ -222,11 +222,18 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
       if(c >= '0' && c <= '9') {
         if(vt->parser.v.csi.args[vt->parser.v.csi.argi] == CSI_ARG_MISSING)
           vt->parser.v.csi.args[vt->parser.v.csi.argi] = 0;
-        /* FieldKit patch: stop accumulating huge numbers (signed overflow). */
-        if(CSI_ARG(vt->parser.v.csi.args[vt->parser.v.csi.argi]) > 1000000)
-          break;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] *= 10;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] += c - '0';
+        /* FieldKit patch: accumulate in unsigned arithmetic with the sub-parameter
+         * flag kept aside, and stop at a sane size (long is 32-bit on ARMv7, where
+         * multiplying a flagged value was signed overflow). */
+        {
+          unsigned long a = (unsigned long)vt->parser.v.csi.args[vt->parser.v.csi.argi];
+          unsigned long flag = a & CSI_ARG_FLAG_MORE;
+          a &= CSI_ARG_MASK;
+          if(a > 1000000)
+            break;
+          a = a * 10 + (unsigned long)(c - '0');
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] = (long)(a | flag);
+        }
         break;
       }
       if(c == ':') {

@@ -80,3 +80,13 @@ TEST(vts_finish_with_combining_flood) {
     vts_free(v);
     T_ASSERT(1);
 }
+
+TEST(vterm_csi_overflowed_args_with_subparams) {
+    /* 15 args fill the table; then ':' + digits on the capped last slot. On 32-bit
+     * long this multiplied a negative value (signed overflow) before the fix. */
+    char buf[256] = "\x1b[";
+    for (int i = 0; i < 15; i++) strcat(buf, "0;");
+    strcat(buf, "5:999999:999999999m");
+    feed(buf, strlen(buf));
+    T_ASSERT(1);
+}

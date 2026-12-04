@@ -42,6 +42,7 @@ typedef struct {
     ui_presets *ui;
     preset presets[32];
     netinfo ni; long ni_at;
+    uint32_t last_ip;
 } app;
 
 static long now_ms(void) {
@@ -238,6 +239,17 @@ static void handle_input(app *a, const fk_input *in) {
     handle_button(a, in->btn);
 }
 
+/* Device: sync the clock at startup and whenever Wi-Fi (re)connects, until synced. */
+static void auto_ntp(app *a) {
+    uint32_t ip = net(a)->ip;
+    if (a->cfg.is_device && ip && !a->last_ip && timesrc_kind() == TS_UNSYNCED && !timesrc_ntp_running()) {
+        char busybox[600];
+        snprintf(busybox, sizeof busybox, "%s/bin/busybox", a->cfg.app_dir);
+        timesrc_ntp_start(busybox, a->cfg.ntp_server, 15);
+    }
+    a->last_ip = ip;
+}
+
 /* Debug: --press "down,down,a" injects one button every 300 ms. */
 static void debug_press(app *a) {
     static const char *names[FK_BTN_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "y",
@@ -322,11 +334,6 @@ int main(int argc, char **argv) {
         snprintf(m, sizeof m, "presets.conf: %s", err);
         uip_show_message(a->ui, m);
     }
-    if (a->cfg.is_device && net(a)->ip) {
-        char busybox[600];
-        snprintf(busybox, sizeof busybox, "%s/bin/busybox", a->cfg.app_dir);
-        timesrc_ntp_start(busybox, a->cfg.ntp_server, 15);
-    }
     start_shell(a);
     long start = now_ms();
     if (a->screenshot[0]) a->screenshot_at = start + after;
@@ -343,6 +350,7 @@ int main(int argc, char **argv) {
             a->demo_at = 0;
         }
         if (a->press_at && now >= a->press_at) debug_press(a);
+        auto_ntp(a);
         if (a->t && term_pump(a->t) < 0) end_shell(a);
         uip_tick(a->ui);
         render(a);

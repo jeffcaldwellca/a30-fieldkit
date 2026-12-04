@@ -306,7 +306,7 @@ TEST(expand_value_with_spaces_stays_one_word) {
 
 TEST(runner_commands_see_a_terminal) {
     FILE *log = tmpfile();
-    runner *r = runner_start("[ -t 1 ] && echo STDOUT-IS-TTY; stty size", "/bin/sh", log, NULL);
+    runner *r = runner_start("[ -t 1 ] && echo STDOUT-IS-TTY; stty size </dev/tty", "/bin/sh", log, NULL);
     run_to_end(r, 3000);
     double secs; runner_finish(r, &secs);
     char *s = slurp(log);

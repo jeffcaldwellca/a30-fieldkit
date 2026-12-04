@@ -34,7 +34,10 @@ jobs:
       - name: Collect corresponding source
         run: make sources
       - name: Package
-        run: make release
+        # The build containers run as root, so dist/ is root-owned on Linux.
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" dist
+          make release
       - name: Release notes from CHANGELOG.md
         run: |
           v=$(sed -n 's/^#define FK_VERSION "\(.*\)"/\1/p' src/fk.h)

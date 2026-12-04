@@ -1,0 +1,34 @@
+#ifndef FK_CONFIG_H
+#define FK_CONFIG_H
+#include <stddef.h>
+#include "fk.h"
+
+typedef struct { char section[64], key[64], value[512]; int line; } ini_entry;
+
+/* Parses INI text. Sections may carry a name: "[preset x]" -> section "preset x".
+ * Lines starting with '#' or ';' are comments. Caller frees *out. */
+int ini_parse(const char *text, ini_entry **out, int *n, char *err, size_t errlen);
+int ini_bool(const char *v, int *out);
+char *read_file(const char *path, size_t *len);
+
+#define FK_MAX_QUICK 8
+typedef struct fk_config {
+    char app_dir[512];
+    int rotation;
+    char iface[32];
+    int sessions_log;
+    int ssh_port;
+    int ssh_keep_running;
+    char ntp_server[128];
+    char shell[256];
+    char quick[FK_MAX_QUICK][128];
+    int nquick;
+    int keycode[FK_BTN_COUNT];
+    int grab_input;
+    int is_device;
+} fk_config;
+
+void config_defaults(fk_config *c, int is_device);
+/* Missing file is not an error; unknown keys are ignored. */
+int config_load(fk_config *c, const char *path, char *err, size_t errlen);
+#endif

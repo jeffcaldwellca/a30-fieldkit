@@ -35,15 +35,21 @@ WRAP
 done
 
 echo "== bundled tools"
+export FK_BUNDLED_LIST=/tmp/fkb/bundled
+echo /bin/busybox.static > "$FK_BUNDLED_LIST"
 for t in nmap dropbear dropbearkey dbclient scp curl tmux rsync /usr/lib/ssh/sftp-server; do
     sh device/bundle-tool.sh "$t" "$OUT"
 done
 cp -R /usr/share/nmap "$OUT/share/nmap"
+echo /usr/share/nmap/nmap-services >> "$FK_BUNDLED_LIST"
+echo /usr/share/nmap/nselib/afp.lua >> "$FK_BUNDLED_LIST"
+echo /usr/share/nmap/scripts/http-title.nse >> "$FK_BUNDLED_LIST"
 cp /etc/ssl/certs/ca-certificates.crt "$OUT/share/ca-certificates.crt"
+echo /etc/ssl/certs/ca-certificates.crt >> "$FK_BUNDLED_LIST"
 mkdir -p "$OUT/share/terminfo"
 for ti in x/xterm x/xterm-256color s/screen s/screen-256color t/tmux t/tmux-256color l/linux v/vt100; do
     for base in /etc/terminfo /usr/share/terminfo; do
-        if [ -f "$base/$ti" ]; then mkdir -p "$OUT/share/terminfo/$(dirname $ti)"; cp -L "$base/$ti" "$OUT/share/terminfo/$ti"; break; fi
+        if [ -f "$base/$ti" ]; then mkdir -p "$OUT/share/terminfo/$(dirname $ti)"; cp -L "$base/$ti" "$OUT/share/terminfo/$ti"; echo "$base/$ti" >> "$FK_BUNDLED_LIST"; break; fi
     done
 done
 
@@ -53,6 +59,9 @@ rm -rf "$OUT/logs" "$OUT/state" "$OUT/home"
 mkdir -p "$OUT/logs/sessions" "$OUT/state" "$OUT/home"
 cp -R sdcard/FieldKitProbe "$DIST/FieldKitProbe"
 chmod +x "$OUT/launch.sh" "$DIST/FieldKitProbe/launch.sh"
+
+echo "== licences"
+sh device/notices.sh "$FK_BUNDLED_LIST" "$OUT"
 
 echo "== done"
 du -sh "$OUT"

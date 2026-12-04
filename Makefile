@@ -24,7 +24,7 @@ else
 endif
 LIBS := -lutil
 
-.PHONY: all mac test clean font asan device dist ubsan-arm check-dist
+.PHONY: all mac test clean font asan device dist ubsan-arm check-dist sources release
 all: mac
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
@@ -86,3 +86,17 @@ ubsan-arm:
 # Runs every bundled command once in a glibc ARMv7 container laid out like the SD card.
 check-dist:
 	docker run --rm --platform linux/arm/v7 --pids-limit 256 -v "$(CURDIR)/dist":/mnt/SDCARD -v "$(CURDIR)/device":/d debian:bookworm-slim sh /d/check-dist.sh
+
+# Corresponding source for the bundled GPL/LGPL/NPSL packages -> dist/sources/
+sources:
+	docker run --rm --platform linux/arm/v7 -v "$(CURDIR)":/src $(DOCKER_IMG) sh /src/device/fetch-sources.sh
+
+# Release archives: make dist sources release. The version comes from src/fk.h.
+VERSION := $(shell sed -n 's/^\#define FK_VERSION "\(.*\)"/\1/p' src/fk.h)
+release:
+	@test -f dist/App/FieldKit/fieldkit || { echo "run make dist first"; exit 1; }
+	@test -d dist/sources || { echo "run make sources first"; exit 1; }
+	rm -f dist/fieldkit-*.zip dist/fieldkit-*.tar.gz dist/SHA256SUMS
+	cd dist && zip -qrX fieldkit-$(VERSION)-miyoo-a30.zip App
+	cd dist && tar -czf fieldkit-$(VERSION)-sources.tar.gz sources
+	cd dist && shasum -a 256 fieldkit-$(VERSION)-* > SHA256SUMS && cat SHA256SUMS

@@ -7,12 +7,17 @@ TOOL="$1"; OUT="$2"
 BIN=$(command -v "$TOOL")
 NAME=$(basename "$BIN")
 cp -L "$BIN" "$OUT/libexec/$NAME"
+# Every file copied in is listed so build.sh can name its Alpine package and licence.
+LIST="${FK_BUNDLED_LIST:-/dev/null}"
+echo "$BIN" >> "$LIST"
 ldd "$BIN" 2>/dev/null | while read -r left arrow path rest; do
     if [ "$arrow" = "=>" ] && [ -f "$path" ]; then
         [ -f "$OUT/lib/$left" ] || cp -L "$path" "$OUT/lib/$left"
+        echo "$path" >> "$LIST"
     fi
 done
 [ -f "$OUT/lib/ld-musl-armhf.so.1" ] || cp -L /lib/ld-musl-armhf.so.1 "$OUT/lib/ld-musl-armhf.so.1"
+echo /lib/ld-musl-armhf.so.1 >> "$LIST"
 cat > "$OUT/bin/$NAME" <<WRAP
 #!/bin/sh
 # Locate the app folder from this script's own path, not \$FK_HOME. Shell built-ins

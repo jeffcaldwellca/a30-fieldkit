@@ -58,7 +58,6 @@ static int on_pushline(int cols, const VTermScreenCell *cells, void *user) {
         char buf[2048];
         cells_to_text(cols, cells, buf, sizeof buf);
         write_line(v, buf);
-        fflush(v->out);
     }
     if (v->push_cb) v->push_cb(v->push_user, cols, cells);
     return 1;
@@ -136,6 +135,7 @@ vtscreen *vts_new(int rows, int cols, FILE *transcript) {
     return v;
 }
 
+static void vts_feed_inner(vtscreen *v, const char *b, size_t n);
 static const char *alt_exit[] = {"\x1b[?1049l", "\x1b[?1047l", "\x1b[?47l"};
 
 /* Finds the earliest alternate-screen exit sequence in bytes. */
@@ -150,6 +150,11 @@ static const char *find_alt_exit(const char *b, size_t n) {
 }
 
 void vts_feed(vtscreen *v, const char *b, size_t n) {
+    vts_feed_inner(v, b, n);
+    if (v->out) fflush(v->out);
+}
+
+static void vts_feed_inner(vtscreen *v, const char *b, size_t n) {
     while (n) {
         const char *cut = find_alt_exit(b, n);
         size_t part = cut ? (size_t)(cut - b) : n;

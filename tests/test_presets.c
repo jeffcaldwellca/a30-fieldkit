@@ -140,3 +140,35 @@ TEST(hosts_state_path_format) {
     hosts_state_path(p, sizeof p, "/sd/FieldKit", "192.168.1.0/24");
     T_EQ_STR(p, "/sd/FieldKit/state/hosts-192.168.1.0_24.txt");
 }
+
+TEST(runner_pump_is_bounded_under_flood) {
+    runner *r = runner_start("yes", "/bin/sh", tmpfile());
+    usleep(200000);
+    long worst = 0;
+    for (int i = 0; i < 20; i++) {
+        long t0 = now_ms();
+        runner_pump(r, NULL, NULL);
+        long d = now_ms() - t0;
+        if (d > worst) worst = d;
+    }
+    runner_cancel(r);
+    double secs;
+    runner_finish(r, &secs);
+    T_ASSERT(worst < 150);
+}
+
+TEST(runner_does_not_block_when_stdout_closed) {
+    runner *r = runner_start("exec sleep 2 >/dev/null 2>&1", "/bin/sh", tmpfile());
+    long end = now_ms() + 4000, worst = 0;
+    int done = 0;
+    while (!done && now_ms() < end) {
+        long t0 = now_ms();
+        done = runner_pump(r, NULL, NULL);
+        if (now_ms() - t0 > worst) worst = now_ms() - t0;
+        usleep(20000);
+    }
+    double secs;
+    T_EQ_INT(done, 1);
+    T_EQ_INT(runner_finish(r, &secs), 0);
+    T_ASSERT(worst < 300);
+}

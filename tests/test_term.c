@@ -89,3 +89,20 @@ TEST(term_close_kills_child) {
     T_EQ_INT(kill(pid, 0), -1);
     T_EQ_INT(errno, ESRCH);
 }
+
+TEST(term_pump_is_bounded_under_flood) {
+    term *t = term_open("/bin/sh", 24, 80, tmpfile(), NULL);
+    send_str(t, "yes\r");
+    usleep(300000);
+    long worst = 0;
+    for (int i = 0; i < 20; i++) {
+        long t0 = now_ms();
+        term_pump(t);
+        long d = now_ms() - t0;
+        if (d > worst) worst = d;
+    }
+    long t0 = now_ms();
+    term_close(t);
+    T_ASSERT(worst < 150);
+    T_ASSERT(now_ms() - t0 < 2500);
+}

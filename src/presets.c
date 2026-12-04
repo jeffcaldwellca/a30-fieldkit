@@ -95,7 +95,7 @@ struct runner {
     int fd;
     FILE *log;
     long start, cancel_at;
-    int done, status, cancelled;
+    int done, status, cancelled, eof;
     char line[4096];
     size_t len;
     enum { S_TEXT, S_ESC, S_CSI, S_OSC, S_OSC_ESC } st;
@@ -169,15 +169,25 @@ static void feed(runner *r, const char *b, size_t n, runner_line_fn cb, void *us
 int runner_pump(runner *r, runner_line_fn cb, void *user) {
     if (r->done) return 1;
     char buf[8192];
-    for (;;) {
+    long start = ms_now();
+    size_t total = 0;
+    while (!r->eof && total < 65536 && ms_now() - start < 20) {
         ssize_t n = read(r->fd, buf, sizeof buf);
-        if (n > 0) { feed(r, buf, (size_t)n, cb, user); continue; }
+        if (n > 0) { feed(r, buf, (size_t)n, cb, user); total += (size_t)n; continue; }
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
-        /* EOF: every writer closed the pipe. */
+        /* EOF: every writer closed the pipe (the command may still be running). */
         if (r->len) emit(r, cb, user);
-        if (waitpid(r->pid, &r->status, WNOHANG) == r->pid) r->done = 1;
-        else if (!r->cancelled) { waitpid(r->pid, &r->status, 0); r->done = 1; }
-        return r->done;
+        r->eof = 1;
+    }
+    /* Never block: reap if finished, and escalate a cancel on every path. */
+    if (waitpid(r->pid, &r->status, WNOHANG) == r->pid) {
+        if (!r->eof) {
+            ssize_t n;
+            while ((n = read(r->fd, buf, sizeof buf)) > 0) feed(r, buf, (size_t)n, cb, user);
+            if (r->len) emit(r, cb, user);
+        }
+        r->done = 1;
+        return 1;
     }
     if (r->cancelled && ms_now() - r->cancel_at >= 1000) kill(-r->pid, SIGKILL);
     return 0;

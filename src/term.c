@@ -87,6 +87,11 @@ term *term_open(const char *shell, int rows, int cols, FILE *transcript, char *c
     return t;
 }
 
+static long ms_now(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 int term_fd(term *t) { return t->fd; }
 pid_t term_pid(term *t) { return t->pid; }
 int term_rows(term *t) { return t->rows; }
@@ -95,7 +100,10 @@ int term_pump(term *t) {
     if (t->exited) return -1;
     char buf[16384];
     int total = 0;
+    long start = ms_now();
     for (;;) {
+        /* Bounded so a flood (yes, cat /dev/urandom) can't starve input and drawing. */
+        if (total >= 65536 || ms_now() - start >= 20) break;
         ssize_t n = read(t->fd, buf, sizeof buf);
         if (n > 0) { vts_feed(t->vs, buf, (size_t)n); total += (int)n; if (t->scroll) t->scroll = 0; continue; }
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
@@ -208,10 +216,6 @@ const char *term_screen_row(term *t, int row, char *buf, size_t n) {
     return vts_row_text(t->vs, row, buf, n);
 }
 
-static long ms_now(void) {
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 int term_close(term *t) {
     if (!t) return -1;

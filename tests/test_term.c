@@ -106,3 +106,19 @@ TEST(term_pump_is_bounded_under_flood) {
     T_ASSERT(worst < 150);
     T_ASSERT(now_ms() - t0 < 2500);
 }
+
+TEST(term_close_kills_background_jobs) {
+    term *t = term_open("/bin/sh", 10, 60, NULL, NULL);
+    send_str(t, "sleep 300 & echo B\"\"G:$!\r");
+    char row[512];
+    T_ASSERT(wait_for(t, "BG:", 3000, row, sizeof row));
+    pid_t pid = (pid_t)atoi(strstr(row, "BG:") + 3);
+    T_ASSERT(pid > 0);
+    T_EQ_INT(kill(pid, 0), 0);
+    term_close(t);
+    long end = now_ms() + 3000;
+    while (kill(pid, 0) == 0 && now_ms() < end) usleep(20000);
+    int alive = kill(pid, 0) == 0;
+    if (alive) kill(pid, SIGKILL);
+    T_EQ_INT(alive, 0);
+}

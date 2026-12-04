@@ -231,3 +231,34 @@ TEST(ssh_only_signals_dropbear) {
     T_EQ_INT(sshd_pid_is_dropbear(getpid()), 0);
     T_EQ_INT(sshd_pid_is_dropbear(1), 0);
 }
+
+TEST(logshell_disconnect_keeps_transcript) {
+    char app[64];
+    mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    int fd;
+    pid_t pid = forkpty(&fd, NULL, NULL, NULL);
+    if (pid == 0) {
+        setenv("SSH_CLIENT", "10.2.2.2 5555 2222", 1);
+        unsetenv("SSH_ORIGINAL_COMMAND");
+        execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
+        _exit(127);
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    usleep(300000);
+    const char *in = "echo MARKER-$((40+2))\r";
+    write(fd, in, strlen(in));
+    char buf[4096];
+    long end = now_ms() + 1500;
+    while (now_ms() < end) { if (read(fd, buf, sizeof buf) <= 0) usleep(20000); }
+    close(fd);                       /* client vanishes without typing exit */
+    int st = 0;
+    end = now_ms() + 4000;
+    while (waitpid(pid, &st, WNOHANG) != pid && now_ms() < end) usleep(20000);
+    char *log = find_log(app, "-ssh.log");
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, "MARKER-42");
+    T_CONTAINS(log, "--- disconnected (");
+    free(log);
+    rmrf(app);
+}

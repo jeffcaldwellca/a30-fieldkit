@@ -1,5 +1,6 @@
 #include "logshell.h"
 #include "netinfo.h"
+#include "procs.h"
 #include "timesrc.h"
 #include "transcript.h"
 #include "vtscreen.h"
@@ -21,8 +22,17 @@
 #include <pty.h>
 #endif
 
-static volatile sig_atomic_t winch;
+static volatile sig_atomic_t winch, gone;
 static void on_winch(int s) { (void)s; winch = 1; }
+static void on_gone(int s) { (void)s; gone = 1; }
+
+static void catch_signal(int sig, void (*fn)(int)) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = fn;          /* no SA_RESTART: poll() wakes up */
+    sigemptyset(&sa.sa_mask);
+    sigaction(sig, &sa, NULL);
+}
 
 static void client_ip(char *out, size_t n) {
     const char *c = getenv("SSH_CLIENT");
@@ -113,13 +123,19 @@ int logshell_main(const fk_config *cfg) {
         struct termios raw = saved;
         cfmakeraw(&raw);
         tcsetattr(0, TCSANOW, &raw);
-        signal(SIGWINCH, on_winch);
+        catch_signal(SIGWINCH, on_winch);
     }
+    /* A client that vanishes (window closed, ~., network drop) hangs up the pty:
+     * catch that so the transcript still gets its last screen and a footer. */
+    catch_signal(SIGHUP, on_gone);
+    catch_signal(SIGTERM, on_gone);
+    catch_signal(SIGPIPE, on_gone);
     vtscreen *vs = log ? vts_new(ws.ws_row, ws.ws_col, log) : NULL;
     long start = ms_now();
     char buf[16384];
-    int in_open = 1, status = 0;
+    int in_open = 1, status = 0, disconnected = 0;
     for (;;) {
+        if (gone) { disconnected = 1; break; }
         if (winch) {
             winch = 0;
             if (ioctl(0, TIOCGWINSZ, &ws) == 0) {
@@ -133,8 +149,8 @@ int logshell_main(const fk_config *cfg) {
         if (p[0].revents & (POLLIN | POLLHUP)) {
             ssize_t n = read(master, buf, sizeof buf);
             if (n > 0) {
-                write_all(1, buf, (size_t)n);
                 if (vs) vts_feed(vs, buf, (size_t)n);
+                if (write_all(1, buf, (size_t)n)) { disconnected = 1; break; }
             } else if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
                 break;
             }
@@ -142,6 +158,7 @@ int logshell_main(const fk_config *cfg) {
         if (in_open && (p[1].revents & (POLLIN | POLLHUP))) {
             ssize_t n = read(0, buf, sizeof buf);
             if (n > 0) write_all(master, buf, (size_t)n);
+            else if (n < 0 && errno != EINTR && errno != EAGAIN && have_tty) { disconnected = 1; break; }
             else in_open = 0;   /* client closed stdin; keep relaying output */
         }
         if (waitpid(pid, &status, WNOHANG) == pid) {
@@ -155,14 +172,27 @@ int logshell_main(const fk_config *cfg) {
             break;
         }
     }
+    if (pid > 0 && disconnected) {
+        /* Hang up the shell and everything in its session, keep what it printed. */
+        kill_session(pid, SIGHUP);
+        long end = ms_now() + 1000;
+        while (ms_now() < end && waitpid(pid, &status, WNOHANG) != pid) {
+            ssize_t n = read(master, buf, sizeof buf);
+            if (n > 0 && vs) vts_feed(vs, buf, (size_t)n);
+            else usleep(20000);
+        }
+        if (waitpid(pid, &status, WNOHANG) != pid) { kill_session(pid, SIGKILL); waitpid(pid, &status, 0); }
+        pid = 0;
+    }
     if (pid > 0) waitpid(pid, &status, 0);
-    if (have_tty) tcsetattr(0, TCSANOW, &saved);
+    if (have_tty && !disconnected) tcsetattr(0, TCSANOW, &saved);
     close(master);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     if (vs) { vts_finish(vs); vts_free(vs); }
     if (log) {
         char st[32];
-        snprintf(st, sizeof st, "exit %d", code);
+        if (disconnected) snprintf(st, sizeof st, "disconnected");
+        else snprintf(st, sizeof st, "exit %d", code);
         log_footer(log, st, (ms_now() - start) / 1000.0);
         fclose(log);
     }

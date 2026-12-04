@@ -1,5 +1,6 @@
 #include "term.h"
 #include "gfx.h"
+#include "procs.h"
 #include "vtscreen.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -223,7 +224,9 @@ int term_close(term *t) {
         term_pump(t);
         close(t->fd);   /* hangs up the pty: SIGHUP to the foreground job */
         t->fd = -1;
-        kill(-t->pid, SIGHUP);
+        /* The shell leads its own session; background jobs sit in other process
+         * groups of that session, so signal the whole session. */
+        kill_session(t->pid, SIGHUP);
         kill(t->pid, SIGHUP);
         long end = ms_now() + 500;
         while (ms_now() < end) {
@@ -231,7 +234,7 @@ int term_close(term *t) {
             usleep(10000);
         }
         if (!t->exited) {
-            kill(-t->pid, SIGKILL);
+            kill_session(t->pid, SIGKILL);
             kill(t->pid, SIGKILL);
             waitpid(t->pid, &t->status, 0);
             t->exited = 1;
@@ -239,6 +242,10 @@ int term_close(term *t) {
     } else if (t->fd >= 0) {
         close(t->fd);
     }
+    /* Jobs that ignored SIGHUP (nohup, or a shell that exited by itself): sweep the
+     * session a moment later. getsid() still matches after the leader is gone. */
+    usleep(100000);
+    kill_session(t->pid, SIGKILL);
     vts_finish(t->vs);
     vts_free(t->vs);
     int code = WIFEXITED(t->status) ? WEXITSTATUS(t->status) : 128 + WTERMSIG(t->status);

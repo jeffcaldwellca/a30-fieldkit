@@ -73,16 +73,21 @@ static int is_ident(const char *p, size_t n) {
     return 1;
 }
 
+/* Placeholders become references to environment variables set for the command
+ * ("${FK_TARGET}"), never the values themselves: the shell doesn't re-parse the
+ * result of an expansion, so no value can become code in any quoting context
+ * ($(...), backticks, $'...'). The quote tracker only picks the form: "${X}" when
+ * unquoted (one word), ${X} inside double quotes, and a refusal inside single
+ * quotes, where it would stay literal text. */
 int preset_expand(const char *tmpl, const preset_vars *v, char *out, size_t n) {
     static const char *names[] = {"target", "subnet", "targets_file", "hosts_out", "iface"};
+    static const char *envs[] = {"FK_TARGET", "FK_SUBNET", "FK_TARGETS_FILE", "FK_HOSTS_OUT", "FK_IFACE"};
     const char *vals[] = {v->target, v->subnet, v->targets_file, v->hosts_out, v->iface};
     size_t len = 0;
     int in_single = 0, in_double = 0;
     if (n) out[0] = 0;
     for (const char *p = tmpl; *p;) {
         char c = *p;
-        /* Track sh quoting so a placeholder can't land inside quotes, where our
-         * single-quoting would be defeated (e.g. "$(...)" in a file name). */
         if (c == '\\' && !in_single && p[1]) {
             if (append(out, n, &len, p, 2)) return -1;
             p += 2;
@@ -93,15 +98,37 @@ int preset_expand(const char *tmpl, const preset_vars *v, char *out, size_t n) {
         const char *close = c == '{' ? strchr(p, '}') : NULL;
         int ident = close && (p == tmpl || p[-1] != '$') && is_ident(p + 1, (size_t)(close - p - 1));
         if (!ident) { if (append(out, n, &len, p, 1)) return -1; p++; continue; }
-        /* {lowercase_name}: must be a known placeholder (catches typos like {tagret}) */
         size_t nl = (size_t)(close - p - 1);
         int idx = -1;
         for (int i = 0; i < 5; i++) if (strlen(names[i]) == nl && !strncmp(p + 1, names[i], nl)) idx = i;
-        if (idx < 0 || !vals[idx] || in_single || in_double) return -1;
-        if (shell_quote_append(out, n, &len, vals[idx])) return -1;
+        if (idx < 0 || !vals[idx] || in_single) return -1;
+        char ref[48];
+        snprintf(ref, sizeof ref, in_double ? "${%s}" : "\"${%s}\"", envs[idx]);
+        if (append(out, n, &len, ref, strlen(ref))) return -1;
         p = close + 1;
     }
     return 0;
+}
+
+static const char *env_names[] = {"FK_TARGET", "FK_SUBNET", "FK_TARGETS_FILE", "FK_HOSTS_OUT", "FK_IFACE"};
+
+int preset_env(const preset_vars *v, char **env, int max) {
+    const char *vals[] = {v->target, v->subnet, v->targets_file, v->hosts_out, v->iface};
+    int n = 0;
+    for (int i = 0; i < 5 && n < max - 1; i++) {
+        if (!vals[i]) continue;
+        size_t l = strlen(env_names[i]) + strlen(vals[i]) + 2;
+        env[n] = malloc(l);
+        if (!env[n]) break;
+        snprintf(env[n], l, "%s=%s", env_names[i], vals[i]);
+        n++;
+    }
+    env[n] = NULL;
+    return n;
+}
+
+void preset_env_free(char **env) {
+    for (int i = 0; env && env[i]; i++) { free(env[i]); env[i] = NULL; }
 }
 
 /* ---- runner ---- */
@@ -119,7 +146,7 @@ struct runner {
     int osc_len;
 };
 
-runner *runner_start(const char *cmd, const char *shell, FILE *log) {
+runner *runner_start(const char *cmd, const char *shell, FILE *log, char *const env[]) {
     int p[2];
     if (pipe(p)) return NULL;
     pid_t pid = fork();
@@ -131,6 +158,7 @@ runner *runner_start(const char *cmd, const char *shell, FILE *log) {
         if (nul >= 0) { dup2(nul, 0); close(nul); }
         dup2(p[1], 1); dup2(p[1], 2);
         close(p[0]); close(p[1]);
+        for (int i = 0; env && env[i]; i++) putenv(env[i]);
         execl(shell, "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }

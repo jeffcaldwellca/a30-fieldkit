@@ -44,14 +44,14 @@ TEST(expand_quotes_target) {
     preset_vars v = {.target = "a'b"};
     char out[256];
     T_EQ_INT(preset_expand("ping {target}", &v, out, sizeof out), 0);
-    T_EQ_STR(out, "ping 'a'\\''b'");
+    T_EQ_STR(out, "ping \"${FK_TARGET}\"");
 }
 
 TEST(expand_all_vars) {
     preset_vars v = {"h", "10.0.0.0/24", "/sd/t.txt", "/sd/o.gnmap", "wlan0"};
     char out[256];
     T_EQ_INT(preset_expand("{iface} {subnet} {targets_file} {hosts_out} {target}", &v, out, sizeof out), 0);
-    T_EQ_STR(out, "'wlan0' '10.0.0.0/24' '/sd/t.txt' '/sd/o.gnmap' 'h'");
+    T_EQ_STR(out, "\"${FK_IFACE}\" \"${FK_SUBNET}\" \"${FK_TARGETS_FILE}\" \"${FK_HOSTS_OUT}\" \"${FK_TARGET}\"");
 }
 
 TEST(expand_unknown_placeholder_errors) {
@@ -74,7 +74,7 @@ TEST(expand_overflow_errors) {
 
 TEST(runner_logs_output) {
     FILE *log = tmpfile();
-    runner *r = runner_start("echo one; echo two 1>&2; exit 3", "/bin/sh", log);
+    runner *r = runner_start("echo one; echo two 1>&2; exit 3", "/bin/sh", log, NULL);
     T_ASSERT(r != NULL);
     run_to_end(r, 3000);
     double secs;
@@ -91,7 +91,7 @@ static void grab(void *u, const char *line) { (void)u; snprintf(last_line, sizeo
 
 TEST(runner_strips_ansi) {
     FILE *log = tmpfile();
-    runner *r = runner_start("printf '\\033[1mbold\\033[0m\\n'; printf 'abc\\rxy\\n'", "/bin/sh", log);
+    runner *r = runner_start("printf '\\033[1mbold\\033[0m\\n'; printf 'abc\\rxy\\n'", "/bin/sh", log, NULL);
     long end = now_ms() + 3000;
     last_line[0] = 0;
     while (!runner_pump(r, grab, NULL) && now_ms() < end) usleep(5000);
@@ -108,7 +108,7 @@ TEST(runner_strips_ansi) {
 
 TEST(runner_cancel_kills_group_and_writes_footer) {
     FILE *log = tmpfile();
-    runner *r = runner_start("sleep 100 & sleep 100; wait", "/bin/sh", log);
+    runner *r = runner_start("sleep 100 & sleep 100; wait", "/bin/sh", log, NULL);
     pid_t pg = runner_pgid(r);
     usleep(200000);
     runner_pump(r, NULL, NULL);
@@ -142,7 +142,7 @@ TEST(hosts_state_path_format) {
 }
 
 TEST(runner_pump_is_bounded_under_flood) {
-    runner *r = runner_start("yes", "/bin/sh", tmpfile());
+    runner *r = runner_start("yes", "/bin/sh", tmpfile(), NULL);
     usleep(200000);
     long worst = 0;
     for (int i = 0; i < 20; i++) {
@@ -158,7 +158,7 @@ TEST(runner_pump_is_bounded_under_flood) {
 }
 
 TEST(runner_does_not_block_when_stdout_closed) {
-    runner *r = runner_start("exec sleep 2 >/dev/null 2>&1", "/bin/sh", tmpfile());
+    runner *r = runner_start("exec sleep 2 >/dev/null 2>&1", "/bin/sh", tmpfile(), NULL);
     long end = now_ms() + 4000, worst = 0;
     int done = 0;
     while (!done && now_ms() < end) {
@@ -176,7 +176,7 @@ TEST(runner_does_not_block_when_stdout_closed) {
 TEST(runner_child_gets_default_sigpipe) {
     void (*old)(int) = signal(SIGPIPE, SIG_IGN);
     FILE *log = tmpfile();
-    runner *r = runner_start("yes | head -1 >/dev/null; echo S:${PIPESTATUS[0]}", "/bin/bash", log);
+    runner *r = runner_start("yes | head -1 >/dev/null; echo S:${PIPESTATUS[0]}", "/bin/bash", log, NULL);
     run_to_end(r, 3000);
     double secs;
     runner_finish(r, &secs);
@@ -188,7 +188,7 @@ TEST(runner_child_gets_default_sigpipe) {
 
 TEST(runner_crlf_split_across_reads) {
     FILE *log = tmpfile();
-    runner *r = runner_start("printf 'HEADER-A\\r'; sleep 0.3; printf '\\nHEADER-B\\r\\n'", "/bin/sh", log);
+    runner *r = runner_start("printf 'HEADER-A\\r'; sleep 0.3; printf '\\nHEADER-B\\r\\n'", "/bin/sh", log, NULL);
     long end = now_ms() + 3000;
     while (!runner_pump(r, NULL, NULL) && now_ms() < end) usleep(20000);
     double secs; runner_finish(r, &secs);
@@ -200,7 +200,7 @@ TEST(runner_crlf_split_across_reads) {
 
 TEST(runner_unterminated_osc_does_not_swallow_output) {
     FILE *log = tmpfile();
-    runner *r = runner_start("printf 'X-Title: \\033]0;evil\\n'; echo AFTER-OSC", "/bin/sh", log);
+    runner *r = runner_start("printf 'X-Title: \\033]0;evil\\n'; echo AFTER-OSC", "/bin/sh", log, NULL);
     run_to_end(r, 3000);
     double secs; runner_finish(r, &secs);
     char *s = slurp(log);
@@ -212,7 +212,7 @@ TEST(expand_leaves_non_placeholder_braces) {
     preset_vars v = {.target = "h"};
     char out[256];
     T_EQ_INT(preset_expand("curl -sI {target} | awk '{print $1}' ${HOME} {} x{ y }", &v, out, sizeof out), 0);
-    T_EQ_STR(out, "curl -sI 'h' | awk '{print $1}' ${HOME} {} x{ y }");
+    T_EQ_STR(out, "curl -sI \"${FK_TARGET}\" | awk '{print $1}' ${HOME} {} x{ y }");
 }
 
 TEST(expand_rejects_unknown_identifier_placeholder) {
@@ -221,12 +221,24 @@ TEST(expand_rejects_unknown_identifier_placeholder) {
     T_ASSERT(preset_expand("ping {tagret}", &v, out, sizeof out) != 0);
 }
 
-TEST(expand_rejects_placeholder_inside_quotes) {
+TEST(expand_placeholder_quote_contexts) {
     preset_vars v = {.target = "h"};
     char out[256];
-    T_ASSERT(preset_expand("echo \"{target}\"", &v, out, sizeof out) != 0);
-    T_ASSERT(preset_expand("echo 'x {target}'", &v, out, sizeof out) != 0);
+    T_EQ_INT(preset_expand("echo \"x {target}\"", &v, out, sizeof out), 0);
+    T_EQ_STR(out, "echo \"x ${FK_TARGET}\"");
+    T_ASSERT(preset_expand("echo 'x {target}'", &v, out, sizeof out) != 0);   /* would be literal */
     T_EQ_INT(preset_expand("echo \"a\" {target} 'b'", &v, out, sizeof out), 0);
+    T_EQ_STR(out, "echo \"a\" \"${FK_TARGET}\" 'b'");
+}
+
+TEST(preset_env_lists_set_values) {
+    preset_vars v = {.target = "10.0.0.1", .iface = "wlan0"};
+    char *env[8];
+    T_EQ_INT(preset_env(&v, env, 8), 2);
+    T_EQ_STR(env[0], "FK_TARGET=10.0.0.1");
+    T_EQ_STR(env[1], "FK_IFACE=wlan0");
+    T_ASSERT(env[2] == NULL);
+    preset_env_free(env);
 }
 
 TEST(presets_long_cmd_kept_and_too_long_rejected) {
@@ -247,4 +259,47 @@ TEST(presets_long_cmd_kept_and_too_long_rejected) {
     T_CONTAINS(err, "too long");
     free(big);
     unlink(path);
+}
+
+/* Runs a preset template through the real expansion + runner with a hostile value. */
+static char *run_template(const char *tmpl, const char *hostile) {
+    preset_vars v = {.target = hostile, .targets_file = hostile, .subnet = "10.0.0.0/24", .iface = "en0", .hosts_out = "/tmp/x"};
+    char cmd[4096];
+    if (preset_expand(tmpl, &v, cmd, sizeof cmd)) return NULL;
+    char *env[8];
+    preset_env(&v, env, 8);
+    FILE *log = tmpfile();
+    runner *r = runner_start(cmd, "/bin/sh", log, env);
+    run_to_end(r, 3000);
+    double secs; runner_finish(r, &secs);
+    char *s = slurp(log);
+    fclose(log);
+    preset_env_free(env);
+    return s;
+}
+
+TEST(expand_hostile_value_never_executes) {
+    /* "PWNED" only appears in the output if a value was executed: literally the
+     * value contains PW''NED (the quotes vanish only when a shell runs it). */
+    const char *hostile = "/x/$(echo PW''NED-1).txt`echo PW''NED-2`'$(echo PW''NED-3)'";
+    const char *tmpls[] = {
+        "echo \"$(basename \"{targets_file}\")\"",
+        "n=`echo {targets_file}`; echo \"$n\"",
+        "echo $'\\'' {target}",
+        "echo {target}",
+        "echo \"x {target} y\"",
+    };
+    for (size_t i = 0; i < sizeof tmpls / sizeof *tmpls; i++) {
+        char *out = run_template(tmpls[i], hostile);
+        if (!out) continue;                           /* refusing the template is also safe */
+        if (strstr(out, "PWNED")) T_FAIL("template %zu executed a value:\n%s", i, out);
+        free(out);
+    }
+}
+
+TEST(expand_value_with_spaces_stays_one_word) {
+    char *out = run_template("for a in {target}; do echo \"ARG[$a]\"; done", "a b  c");
+    T_ASSERT(out != NULL);
+    T_CONTAINS(out, "ARG[a b  c]\n");
+    free(out);
 }

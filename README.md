@@ -68,10 +68,12 @@ Defined in `App/FieldKit/presets.conf`, editable without rebuilding:
   refused; to scan a bigger range, put it in a target list.
 - **One target** is picked from your target lists, the router, or the hosts the
   last "Find hosts" run found on this network.
-- Every value inserted into a command is shell-quoted. Write placeholders bare,
-  not inside quotes; `"{target}"` is refused. Other braces such as
-  `awk '{print $1}'` and `${VAR}` are left alone. Long commands scroll on the
-  confirm screen.
+- Values are never pasted into the command text. `{target}` becomes `"${FK_TARGET}"`,
+  an environment variable set for that run, so a value (for example a target file
+  named `$(reboot).txt`) can't run as code. The confirm screen and the log show the
+  command and each value. A placeholder inside single quotes is refused. Other
+  braces such as `awk '{print $1}'` and `${VAR}` are left alone. Long commands
+  scroll on the confirm screen.
 
 ## Logs
 

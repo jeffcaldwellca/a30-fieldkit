@@ -88,7 +88,8 @@ TEST(ui_target_list_runs_with_file) {
     uip_button(u, FK_BTN_A);
     uip_button(u, FK_BTN_A);
     T_EQ_INT(uip_screen(u), UI_CONFIRM);
-    T_CONTAINS(uip_confirm_command(u), "/targets/lab.txt'");
+    T_EQ_STR(uip_confirm_command(u), "cat \"${FK_TARGETS_FILE}\"");
+    T_CONTAINS(uip_confirm_value(u, "FK_TARGETS_FILE"), "/targets/lab.txt");
     teardown(u);
 }
 
@@ -140,7 +141,8 @@ TEST(ui_single_target_sources) {
     uip_button(u, FK_BTN_DOWN); uip_button(u, FK_BTN_DOWN); uip_button(u, FK_BTN_DOWN);
     uip_button(u, FK_BTN_A);
     T_EQ_INT(uip_screen(u), UI_CONFIRM);
-    T_EQ_STR(uip_confirm_command(u), "echo '192.168.1.1'");
+    T_EQ_STR(uip_confirm_command(u), "echo \"${FK_TARGET}\"");
+    T_EQ_STR(uip_confirm_value(u, "FK_TARGET"), "192.168.1.1");
     teardown(u);
 }
 
@@ -259,5 +261,34 @@ TEST(ui_confirm_shows_full_long_command) {
     uip_draw(u, c, 16);
     gfx_canvas_free(c);
     free(conf);
+    teardown(u);
+}
+
+TEST(ui_values_reach_command_and_log) {
+    ui_presets *u = setup("[preset dns]\nname = DNS\ntarget = single-target\ncmd = echo GOT:{target}\n");
+    put("targets/lab.txt", "printer.lan\n");
+    netinfo ni = {"en0", 0, 0, "-", "-"};
+    uip_set_netinfo_for_test(u, &ni);
+    uip_button(u, FK_BTN_A);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    uip_button(u, FK_BTN_A);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    char *log = read_file(uip_last_log(u), NULL);
+    T_CONTAINS(log, "FK_TARGET: printer.lan\n");
+    T_CONTAINS(log, "GOT:printer.lan\n");
+    free(log);
+    teardown(u);
+}
+
+TEST(ui_saved_hosts_are_validated) {
+    ui_presets *u = setup("[preset dns]\nname = DNS\ntarget = single-target\ncmd = echo {target}\n");
+    put("state/hosts-192.168.1.0_24.txt", "192.168.1.50\n-oX\n$(reboot)\n");
+    netinfo ni = {"en0", 0xC0A80117, 24, "-", "Lab"};
+    uip_set_netinfo_for_test(u, &ni);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_pick_count(u), 1);
+    T_EQ_STR(uip_pick_item(u, 0), "192.168.1.50");
     teardown(u);
 }

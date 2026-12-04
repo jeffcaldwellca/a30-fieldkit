@@ -12,10 +12,15 @@ typedef struct { const char *target, *subnet, *targets_file, *hosts_out, *iface;
 /* Replaces {target} {subnet} {targets_file} {hosts_out} {iface}, each single-quoted.
  * Unknown placeholders and placeholders whose value is NULL are errors. */
 int preset_expand(const char *tmpl, const preset_vars *v, char *out, size_t n);
+/* The FK_TARGET/FK_SUBNET/FK_TARGETS_FILE/FK_HOSTS_OUT/FK_IFACE environment for the set
+ * values (malloc'd, NULL-terminated, at most max-1 entries). */
+int preset_env(const preset_vars *v, char **env, int max);
+void preset_env_free(char **env);
 
 typedef struct runner runner;
 typedef void (*runner_line_fn)(void *user, const char *line);
-runner *runner_start(const char *cmd, const char *shell, FILE *log);
+/* env: NULL-terminated "K=V" strings added to the command's environment (may be NULL). */
+runner *runner_start(const char *cmd, const char *shell, FILE *log, char *const env[]);
 int runner_fd(runner *r);
 pid_t runner_pgid(runner *r);
 /* Reads output; strips ANSI escapes and \r overwrites; returns 1 once the command finished. */

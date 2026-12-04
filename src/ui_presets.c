@@ -30,6 +30,7 @@ struct ui_presets {
     int cur;
     char subnet[64], target[256], targets_file[600], targets_desc[300], hosts_out[600];
     char cmd[8192];
+    char *env[8];          /* FK_* values for cmd */
     int confirm_scroll;
     runner *r;
     FILE *log;
@@ -76,6 +77,7 @@ void uip_cancel_all(ui_presets *u) {
 void uip_free(ui_presets *u) {
     if (!u) return;
     uip_cancel_all(u);
+    preset_env_free(u->env);
     free(u);
 }
 
@@ -83,6 +85,12 @@ ui_screen uip_screen(ui_presets *u) { return u->screen; }
 const char *uip_confirm_command(ui_presets *u) { return u->cmd; }
 const char *uip_last_log(ui_presets *u) { return u->log_path; }
 const char *uip_message(ui_presets *u) { return u->msg; }
+const char *uip_confirm_value(ui_presets *u, const char *name) {
+    size_t l = strlen(name);
+    for (int i = 0; u->env[i]; i++)
+        if (!strncmp(u->env[i], name, l) && u->env[i][l] == '=') return u->env[i] + l + 1;
+    return NULL;
+}
 int uip_pick_count(ui_presets *u) { return u->npick; }
 const char *uip_pick_item(ui_presets *u, int i) { return i >= 0 && i < u->npick ? u->pick[i] : NULL; }
 int uip_busy(ui_presets *u) { return u->r != NULL; }
@@ -104,6 +112,13 @@ void uip_show_message(ui_presets *u, const char *text) { message(u, UI_LIST, tex
 
 /* ---- building the command ---- */
 
+/* 1 if the expanded command references this "NAME=value" variable. */
+static int env_used(const ui_presets *u, const char *kv) {
+    char ref[40];
+    snprintf(ref, sizeof ref, "{%.*s}", (int)(strchr(kv, '=') - kv), kv);
+    return strstr(u->cmd, ref) != NULL;
+}
+
 static void to_confirm(ui_presets *u) {
     preset *p = &u->p[u->cur];
     preset_vars v = {0};
@@ -113,9 +128,11 @@ static void to_confirm(ui_presets *u) {
     if (p->target == PT_SINGLE) v.target = u->target;
     snprintf(u->hosts_out, sizeof u->hosts_out, "%s/state/last-findhosts.gnmap", u->cfg->app_dir);
     v.hosts_out = u->hosts_out;
+    preset_env_free(u->env);
+    preset_env(&v, u->env, 8);
     if (preset_expand(p->cmd, &v, u->cmd, sizeof u->cmd)) {
         u->cmd[0] = 0;
-        message(u, UI_LIST, "This preset's command can't be built: an unknown {placeholder}, one its target type doesn't provide, one inside quotes, or a result that's too long. Check presets.conf.");
+        message(u, UI_LIST, "This preset's command can't be built: an unknown {placeholder}, one its target type doesn't provide, one inside single quotes, or a result that's too long. Check presets.conf.");
         return;
     }
     u->confirm_scroll = 0;
@@ -173,7 +190,10 @@ static void start_pick_target(ui_presets *u) {
         char path[700];
         hosts_state_path(path, sizeof path, u->cfg->app_dir, cidr);
         char *text = read_file(path, NULL);
-        for (char *line = text ? strtok(text, "\n") : NULL; line; line = strtok(NULL, "\n")) add_pick(u, line, line);
+        for (char *line = text ? strtok(text, "\n") : NULL; line; line = strtok(NULL, "\n")) {
+            target t;
+            if (target_parse(line, &t) == 0 && t.kind == TGT_IP) add_pick(u, line, line);
+        }
         free(text);
     }
     if (skipped) snprintf(u->pick_note, sizeof u->pick_note, "%d target file(s) skipped: invalid lines", skipped);
@@ -255,12 +275,22 @@ static void run(ui_presets *u) {
     log_context ctx;
     refresh_net(u, 1);
     log_context_fill(&ctx, &u->ni, u->cfg->iface);
-    const char *kv[] = {"preset", p->id, "command", u->cmd, "targets", u->targets_desc[0] ? u->targets_desc : "-"};
-    log_header(u->log, "preset", &ctx, kv, 3);
+    const char *kv[2 * 10] = {"preset", p->id, "command", u->cmd, "targets", u->targets_desc[0] ? u->targets_desc : "-"};
+    int nkv = 3;
+    static char keys[8][24];
+    for (int i = 0; u->env[i] && nkv < 10; i++) {
+        if (!env_used(u, u->env[i])) continue;
+        const char *eq = strchr(u->env[i], '=');
+        snprintf(keys[i], sizeof keys[i], "%.*s", (int)(eq - u->env[i]), u->env[i]);
+        kv[2 * nkv] = keys[i];
+        kv[2 * nkv + 1] = eq + 1;
+        nkv++;
+    }
+    log_header(u->log, "preset", &ctx, kv, nkv);
     u->out_n = u->out_head = u->out_scroll = 0;
     u->cancelled = 0;
     unlink(u->hosts_out);    /* never mistake an earlier run's results for this one's */
-    u->r = runner_start(u->cmd, "/bin/sh", u->log);
+    u->r = runner_start(u->cmd, u->cfg->shell, u->log, u->env);
     if (!u->r) { fclose(u->log); u->log = NULL; message(u, UI_LIST, "Could not start the command."); return; }
     u->screen = UI_RUNNING;
 }
@@ -520,6 +550,14 @@ static void draw_confirm(ui_presets *u, fk_canvas *c, int y0) {
         gfx_text(c, 8, y, "Targets:", FK_DIM, BG); y += FK_CELL_H + 2;
         y += wrap_text(c, 24, y, 74, u->targets_desc, FK_FG, 3) * FK_CELL_H + 10;
     }
+    /* The values behind "${FK_...}" in the command, exactly as the command gets them. */
+    int shown_vals = 0;
+    for (int i = 0; u->env[i] && y < c->h - 5 * FK_CELL_H; i++) {
+        if (!env_used(u, u->env[i])) continue;
+        if (!shown_vals++) { gfx_text(c, 8, y, "Values:", FK_DIM, BG); y += FK_CELL_H + 2; }
+        y += wrap_text(c, 24, y, 74, u->env[i], FK_FG, 2) * FK_CELL_H;
+    }
+    if (shown_vals) y += 10;
     gfx_text(c, 8, y, "Network:", FK_DIM, BG); y += FK_CELL_H + 2;
     draw_net_line(u, c, y); y += FK_CELL_H + 14;
     if (timesrc_kind() == TS_UNSYNCED) { gfx_text(c, 8, y, "Clock not synced: log times may be wrong.", FK_WARN, BG); y += 24; }

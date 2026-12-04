@@ -17,6 +17,8 @@ void uip_draw(ui_presets *u, fk_canvas *c, int y0);
 ui_screen uip_screen(ui_presets *u);
 const char *uip_confirm_command(ui_presets *u);
 const char *uip_last_log(ui_presets *u);
+/* Value of an FK_* variable for the confirmed command, or NULL. */
+const char *uip_confirm_value(ui_presets *u, const char *name);
 const char *uip_message(ui_presets *u);
 int uip_pick_count(ui_presets *u);
 const char *uip_pick_item(ui_presets *u, int i);

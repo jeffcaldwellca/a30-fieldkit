@@ -20,7 +20,9 @@ int timesrc_set_manual(const struct tm *tm, const char *busybox);
  * regular, non-symlink file owned by us/root and not writable by others, or it's ignored. */
 int timesrc_save(const char *path);
 void timesrc_load(const char *path);
-#define TIMESRC_STATE_PATH "/tmp/fieldkit-time-source"
+/* Device: save/load at the shared location (/run/fieldkit/time-source). */
+void timesrc_save_shared(void);
+void timesrc_load_shared(void);
 void timesrc_force_for_test(ts_kind k, const char *server);
 /* Fills time, time source and, when ni is given, the network fields. */
 void log_context_fill(log_context *ctx, const netinfo *ni, const char *iface);

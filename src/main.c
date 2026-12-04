@@ -344,6 +344,7 @@ int main(int argc, char **argv) {
     kb_init(&a->kb);
     fk_setup_env(&a->cfg);
     timesrc_init(a->cfg.is_device);
+    if (a->cfg.is_device) timesrc_load_shared();   /* synced earlier this boot */
     snprintf(path, sizeof path, "%s/presets.conf", a->cfg.app_dir);
     int np = presets_load(path, a->presets, 32, err, sizeof err);
     a->ui = uip_new(&a->cfg, a->presets, np);

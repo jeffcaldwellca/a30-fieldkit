@@ -224,7 +224,7 @@ int logshell_main(const fk_config *cfg) {
     sessions_dir(cfg, dir, sizeof dir);
     client_ip(ip, sizeof ip);
     timesrc_init(cfg->is_device);
-    if (cfg->is_device) timesrc_load(TIMESRC_STATE_PATH);   /* the app's NTP/manual sync */
+    if (cfg->is_device) timesrc_load_shared();   /* the app's NTP/manual sync */
 
     if (cmd && *cmd && !isatty(0)) {
         if (logshell_is_transfer(cmd)) return run_transfer(cfg, cmd, dir, ip);

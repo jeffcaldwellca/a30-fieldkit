@@ -119,7 +119,7 @@ Password logins are disabled. The server stops when you leave the app, unless
 `[ssh] keep_running = yes`.
 
 Dropbear refuses keys in any folder that is group- or world-writable, all the way
-up to `/`. Field Kit therefore copies them to `/run/fieldkit-ssh/keys` (or
+up to `/`. Field Kit therefore copies them to `/run/fieldkit/keys` (or
 `/var/run`, or `/dev`), because the SD card reports every file as writable.
 
 ## Build

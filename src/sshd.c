@@ -17,7 +17,7 @@
  * root or the user and not group/other writable), so /tmp is out. The keys are staged
  * under the first of these root-owned tmpfs locations whose whole chain passes. */
 static const char *stage_candidates[] = {"/run", "/var/run", "/dev"};
-#define STAGE_NAME "fieldkit-ssh"
+#define STAGE_NAME "fieldkit"
 
 static int has_key_line(const char *text) {
     for (const char *p = text; p && *p;) {
@@ -170,7 +170,7 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
     if (sshd_running()) return 0;
     char root[256], keys[300], pidf[320];
     if (sshd_pick_stage_root(root, sizeof root)) {
-        snprintf(err, n, "No safe place for SSH keys (/run, /var/run or /dev must be root-owned and not world-writable)");
+        snprintf(err, n, "No safe place for SSH keys (/run, /var/run or /dev must be root-owned and not group/world-writable)");
         return -1;
     }
     snprintf(keys, sizeof keys, "%s/keys", root);
@@ -213,4 +213,11 @@ void sshd_stop(void) {
     kill_cmdline_matching(needle, SIGTERM);
     char root[256];
     if (p > 0 && sshd_pick_stage_root(root, sizeof root) == 0 && sshd_chain_safe(root)) unlink(pf);
+}
+
+int fk_state_path(const char *name, char *out, size_t n) {
+    char root[256], err[200];
+    if (sshd_pick_stage_root(root, sizeof root) || sshd_private_dir(root, err, sizeof err)) return -1;
+    snprintf(out, n, "%s/%s", root, name);
+    return 0;
 }

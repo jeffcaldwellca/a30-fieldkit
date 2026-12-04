@@ -3,6 +3,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include "config.h"
+#include "sshd.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -76,7 +77,7 @@ int timesrc_ntp_poll(void) {
     if (waitpid(ntp_pid, &st, WNOHANG) != ntp_pid) return -1;
     ntp_pid = 0;
     ntp_result = (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : 1;
-    if (ntp_result == 0) { kind = TS_NTP; if (is_dev) timesrc_save(TIMESRC_STATE_PATH); }
+    if (ntp_result == 0) { kind = TS_NTP; if (is_dev) timesrc_save_shared(); }
     return ntp_result;
 }
 
@@ -88,7 +89,7 @@ int timesrc_set_manual(const struct tm *tm, const char *busybox) {
     struct timeval tv = {secs, 0};
     if (settimeofday(&tv, NULL)) return -1;
     kind = TS_MANUAL;
-    if (is_dev) timesrc_save(TIMESRC_STATE_PATH);
+    if (is_dev) timesrc_save_shared();
     pid_t h = fork();
     if (h == 0) { execl(busybox, "busybox", "hwclock", "-w", (char *)NULL); _exit(127); }
     if (h > 0) waitpid(h, NULL, 0);
@@ -152,4 +153,14 @@ void timesrc_load(const char *path) {
 void timesrc_force_for_test(ts_kind k, const char *server) {
     kind = k;
     snprintf(ntp_server, sizeof ntp_server, "%s", server ? server : "");
+}
+
+void timesrc_save_shared(void) {
+    char p[300];
+    if (fk_state_path("time-source", p, sizeof p) == 0) timesrc_save(p);
+}
+
+void timesrc_load_shared(void) {
+    char p[300];
+    if (fk_state_path("time-source", p, sizeof p) == 0) timesrc_load(p);
 }

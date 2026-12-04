@@ -6,7 +6,8 @@
 #include "presets.h"
 #include "gfx.h"
 
-typedef enum { UI_LIST, UI_PICK_LIST, UI_PICK_TARGET, UI_CONFIRM, UI_RUNNING, UI_DONE, UI_SET_TIME, UI_MESSAGE } ui_screen;
+typedef enum { UI_LIST, UI_PICK_LIST, UI_PICK_TARGET, UI_CONFIRM, UI_RUNNING, UI_DONE, UI_SET_TIME, UI_MESSAGE,
+               UI_LOGS, UI_LOG_VIEW, UI_HELP } ui_screen;
 typedef struct ui_presets ui_presets;
 
 ui_presets *uip_new(fk_config *cfg, preset *p, int n);
@@ -26,6 +27,14 @@ const char *uip_pick_item(ui_presets *u, int i);
 int uip_fds(ui_presets *u, int *fds, int max);   /* fds to wait on (running preset) */
 int uip_busy(ui_presets *u);                     /* a preset is running */
 void uip_cancel_all(ui_presets *u);              /* cancel + finish a running preset (app exit) */
+/* Label of list item i (presets, then system items), or NULL past the end. */
+const char *uip_list_label(ui_presets *u, int i);
+/* "exit 0", "exit 3", "cancelled" for preset i's last run this session, or NULL. */
+const char *uip_last_result(ui_presets *u, int i);
+/* Log viewer: number of lines, line i (tabs expanded), first visible line. */
+int uip_view_lines(ui_presets *u);
+const char *uip_view_line(ui_presets *u, int i);
+int uip_view_top(ui_presets *u);
 void uip_show_message(ui_presets *u, const char *text);
 void uip_set_netinfo_for_test(ui_presets *u, const netinfo *ni);
 const netinfo *uip_netinfo(ui_presets *u);

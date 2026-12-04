@@ -103,6 +103,8 @@ static kb_out type_selected(kb_state *k, const fk_config *cfg) {
         if (a.ch >= 'A' && a.ch <= 'Z') a.ch += 'a' - 'A';
     }
     k->ctrl = 0;
+    /* One capital at a time, like a phone keyboard; symbols keep the ABC layer. */
+    if (k->layer == 1 && a.kind == KA_CHAR && a.ch >= 'A' && a.ch <= 'Z') k->layer = 0;
     o.act[0] = a;
     o.nact = 1;
     return o;

@@ -292,3 +292,92 @@ TEST(ui_saved_hosts_are_validated) {
     T_EQ_STR(uip_pick_item(u, 0), "192.168.1.50");
     teardown(u);
 }
+
+static int item_index(ui_presets *u, const char *label) {
+    for (int i = 0; i < 40; i++) {
+        const char *l = uip_list_label(u, i);
+        if (!l) return -1;
+        if (strstr(l, label)) return i;
+    }
+    return -1;
+}
+
+static void select_item(ui_presets *u, const char *label) {
+    int i = item_index(u, label);
+    for (int k = 0; k < i; k++) uip_button(u, FK_BTN_DOWN);
+    uip_button(u, FK_BTN_A);
+}
+
+TEST(ui_logs_listed_newest_first) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    put("logs/20261201-090000-dns.log", "# FieldKit preset\nold\n");
+    put("logs/20261203-120000-findhosts.log", "# FieldKit preset\nnewest\n");
+    put("logs/sessions/20261202-100000-device.log", "# FieldKit session\nmiddle\n");
+    put("logs/fieldkit-stderr.log", "noise\n");
+    select_item(u, "View logs");
+    T_EQ_INT(uip_screen(u), UI_LOGS);
+    T_EQ_INT(uip_pick_count(u), 3);
+    T_CONTAINS(uip_pick_item(u, 0), "findhosts");
+    T_CONTAINS(uip_pick_item(u, 1), "device");
+    T_CONTAINS(uip_pick_item(u, 2), "dns");
+    teardown(u);
+}
+
+TEST(ui_log_viewer_shows_and_scrolls) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    char body[4000] = "# FieldKit preset\n";
+    for (int i = 1; i <= 100; i++) { char l[32]; snprintf(l, sizeof l, "line %d\twith tab\n", i); strcat(body, l); }
+    put("logs/20261203-120000-x.log", body);
+    select_item(u, "View logs");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_LOG_VIEW);
+    T_EQ_INT(uip_view_lines(u), 101);
+    T_EQ_STR(uip_view_line(u, 0), "# FieldKit preset");
+    T_EQ_STR(uip_view_line(u, 1), "line 1  with tab");
+    T_EQ_INT(uip_view_top(u), 0);
+    uip_button(u, FK_BTN_DOWN);
+    T_EQ_INT(uip_view_top(u), 1);
+    uip_button(u, FK_BTN_R1);
+    T_ASSERT(uip_view_top(u) > 10);
+    uip_button(u, FK_BTN_B);
+    T_EQ_INT(uip_screen(u), UI_LOGS);
+    uip_button(u, FK_BTN_B);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    teardown(u);
+}
+
+TEST(ui_save_found_hosts_as_target_list) {
+    ui_presets *u = setup("[preset fh]\nname = Find\ntarget = current-subnet\nsave_hosts = yes\n"
+                          "cmd = printf 'Host: 192.168.1.5 ()\\tStatus: Up\\nHost: 192.168.1.9 ()\\tStatus: Up\\n' > {hosts_out}\n");
+    netinfo ni = {"en0", 0xC0A80117, 24, "192.168.1.1", "Lab"};
+    uip_set_netinfo_for_test(u, &ni);
+    run_to_done(u);
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    uip_button(u, FK_BTN_Y);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_CONTAINS(uip_message(u), "found-192.168.1.0_24.txt");
+    char p[512]; snprintf(p, sizeof p, "%s/targets/found-192.168.1.0_24.txt", dir);
+    char *t = read_file(p, NULL);
+    T_ASSERT(t != NULL);
+    T_CONTAINS(t, "192.168.1.5\n192.168.1.9\n");
+    free(t);
+    teardown(u);
+}
+
+TEST(ui_last_result_badge) {
+    ui_presets *u = setup("[preset ok]\nname = Ok\ntarget = none\ncmd = true\n[preset bad]\nname = Bad\ntarget = none\ncmd = exit 3\n");
+    T_ASSERT(uip_last_result(u, 0) == NULL);
+    run_to_done(u);
+    uip_button(u, FK_BTN_B);
+    T_EQ_STR(uip_last_result(u, 0), "exit 0");
+    teardown(u);
+}
+
+TEST(ui_help_screen) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    select_item(u, "Help");
+    T_EQ_INT(uip_screen(u), UI_HELP);
+    uip_button(u, FK_BTN_B);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    teardown(u);
+}

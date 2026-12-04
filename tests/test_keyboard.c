@@ -112,3 +112,15 @@ TEST(kb_select_toggles) {
 }
 
 TEST(kb_height) { T_EQ_INT(kb_height_px(), 114); }
+
+TEST(kb_capital_letter_is_one_shot) {
+    setup();
+    press(FK_BTN_R1);                  /* ABC */
+    press(FK_BTN_DOWN);                /* Q */
+    T_EQ_INT(press(FK_BTN_A).act[0].ch, 'Q');
+    T_EQ_INT(k.layer, 0);              /* back to abc after one capital */
+    press(FK_BTN_R1);
+    press(FK_BTN_UP);                  /* row 0: ! @ # ... */
+    T_EQ_INT(press(FK_BTN_A).act[0].ch, '!');
+    T_EQ_INT(k.layer, 1);              /* symbols keep the layer */
+}

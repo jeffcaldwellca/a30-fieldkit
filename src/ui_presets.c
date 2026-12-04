@@ -13,7 +13,9 @@
 #define OUT_MAX 1500
 #define OUT_W 128
 #define PICK_MAX 256
-enum { SYS_SSH, SYS_NTP, SYS_SETTIME, SYS_COUNT };
+enum { SYS_SSH, SYS_NTP, SYS_SETTIME, SYS_LOGS, SYS_HELP, SYS_COUNT };
+#define MAX_PRESETS 64
+#define VIEW_MAX_BYTES (4 * 1024 * 1024)
 
 struct ui_presets {
     fk_config *cfg;
@@ -42,7 +44,16 @@ struct ui_presets {
     char msg[400]; ui_screen msg_back;
     struct tm tm_edit; int tfield;
     int ntp_reported;
+    /* this session */
+    char last[MAX_PRESETS][16];
+    long run_started;
+    int found_count;
+    /* log viewer */
+    char **vlines; int nvlines, vtop, vleft;
+    char vtitle[128];
 };
+
+static void view_free(ui_presets *u);
 
 static long ms_now(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -78,6 +89,7 @@ void uip_free(ui_presets *u) {
     if (!u) return;
     uip_cancel_all(u);
     preset_env_free(u->env);
+    view_free(u);
     free(u);
 }
 
@@ -109,6 +121,36 @@ static void message(ui_presets *u, ui_screen back, const char *text) {
 }
 
 void uip_show_message(ui_presets *u, const char *text) { message(u, UI_LIST, text); }
+
+static int list_len(ui_presets *u) { return u->np + SYS_COUNT; }
+
+const char *uip_list_label(ui_presets *u, int i) {
+    static char label[160];
+    if (i < 0 || i >= list_len(u)) return NULL;
+    if (i < u->np) return u->p[i].name;
+    switch (i - u->np) {
+    case SYS_SSH: snprintf(label, sizeof label, "SSH: %s (port %d)", sshd_running() ? "on" : "off", u->cfg->ssh_port); break;
+    case SYS_NTP: snprintf(label, sizeof label, "Sync clock (NTP)%s", timesrc_ntp_running() ? " - running" : ""); break;
+    case SYS_SETTIME: snprintf(label, sizeof label, "Set clock"); break;
+    case SYS_LOGS: snprintf(label, sizeof label, "View logs"); break;
+    default: snprintf(label, sizeof label, "Help & controls"); break;
+    }
+    return label;
+}
+
+const char *uip_last_result(ui_presets *u, int i) {
+    return i >= 0 && i < u->np && i < MAX_PRESETS && u->last[i][0] ? u->last[i] : NULL;
+}
+
+int uip_view_lines(ui_presets *u) { return u->nvlines; }
+const char *uip_view_line(ui_presets *u, int i) { return i >= 0 && i < u->nvlines ? u->vlines[i] : NULL; }
+int uip_view_top(ui_presets *u) { return u->vtop; }
+
+static void view_free(ui_presets *u) {
+    for (int i = 0; i < u->nvlines; i++) free(u->vlines[i]);
+    free(u->vlines);
+    u->vlines = NULL; u->nvlines = u->vtop = u->vleft = 0;
+}
 
 /* ---- building the command ---- */
 
@@ -292,6 +334,8 @@ static void run(ui_presets *u) {
     unlink(u->hosts_out);    /* never mistake an earlier run's results for this one's */
     u->r = runner_start(u->cmd, u->cfg->shell, u->log, u->env);
     if (!u->r) { fclose(u->log); u->log = NULL; message(u, UI_LIST, "Could not start the command."); return; }
+    u->run_started = ms_now();
+    u->found_count = 0;
     u->screen = UI_RUNNING;
 }
 
@@ -321,6 +365,8 @@ static void save_hosts(ui_presets *u) {
     char note[96];
     snprintf(note, sizeof note, "%d host%s up - saved for single-target presets", n, n == 1 ? "" : "s");
     out_line(u, note);
+    u->found_count = n;
+    if (n) out_line(u, "Press Y to save them as a target list for the port and service scans.");
 }
 
 int uip_tick(ui_presets *u) {
@@ -329,6 +375,10 @@ int uip_tick(ui_presets *u) {
         if (runner_pump(u->r, out_line, u)) {
             double secs;
             u->exit_code = runner_finish(u->r, &secs);
+            if (u->cur < MAX_PRESETS) {
+                if (u->cancelled) snprintf(u->last[u->cur], sizeof u->last[0], "cancelled");
+                else snprintf(u->last[u->cur], sizeof u->last[0], "exit %d", u->exit_code);
+            }
             u->r = NULL;
             fclose(u->log); u->log = NULL;
             if (u->p[u->cur].save_hosts && !u->cancelled && u->exit_code == 0 && u->subnet[0]) save_hosts(u);
@@ -344,9 +394,103 @@ int uip_tick(ui_presets *u) {
     return u->out_n != before_n || u->out_head != before_head || (int)u->screen != before_screen;
 }
 
-/* ---- buttons ---- */
+/* ---- logs ---- */
 
-static int list_len(ui_presets *u) { return u->np + SYS_COUNT; }
+static int is_log_name(const char *n) {
+    /* YYYYMMDD-HHMMSS-<suffix>.log (+ ssh-commands.log) */
+    size_t l = strlen(n);
+    if (!strcmp(n, "ssh-commands.log")) return 1;
+    if (l < 21 || strcmp(n + l - 4, ".log")) return 0;
+    for (int i = 0; i < 15; i++) if (i == 8 ? n[i] != '-' : (n[i] < '0' || n[i] > '9')) return 0;
+    return n[15] == '-';
+}
+
+static int cmp_desc(const void *a, const void *b) {
+    const char *x = strrchr((const char *)a, '/'), *y = strrchr((const char *)b, '/');
+    return strcmp(y ? y : (const char *)b, x ? x : (const char *)a);
+}
+
+static void start_logs(ui_presets *u) {
+    static char paths[PICK_MAX][256];
+    int n = 0;
+    const char *subs[] = {"logs", "logs/sessions"};
+    for (int d = 0; d < 2; d++) {
+        char dir[700];
+        snprintf(dir, sizeof dir, "%s/%s", u->cfg->app_dir, subs[d]);
+        DIR *dp = opendir(dir);
+        if (!dp) continue;
+        struct dirent *e;
+        while ((e = readdir(dp)) && n < PICK_MAX)
+            if (is_log_name(e->d_name)) snprintf(paths[n++], 256, "%s/%s", dir, e->d_name);
+        closedir(dp);
+    }
+    qsort(paths, n, 256, cmp_desc);
+    u->npick = 0; u->pick_sel = 0; u->pick_top = 0; u->pick_note[0] = 0;
+    for (int i = 0; i < n; i++) {
+        const char *b = strrchr(paths[i], '/') + 1;
+        char label[256];
+        if (!strcmp(b, "ssh-commands.log")) snprintf(label, sizeof label, "ssh file transfers (ssh-commands.log)");
+        else snprintf(label, sizeof label, "%.4s-%.2s-%.2s %.2s:%.2s:%.2s  %.*s%s", b, b + 4, b + 6, b + 9, b + 11, b + 13,
+                      (int)(strlen(b) - 20), b + 16, strstr(paths[i], "/sessions/") ? "  (session)" : "");
+        snprintf(u->pick[u->npick], 256, "%s", label);
+        snprintf(u->pick_val[u->npick], 256, "%s", paths[i]);
+        u->npick++;
+    }
+    if (!u->npick) { message(u, UI_LIST, "No logs yet."); return; }
+    u->screen = UI_LOGS;
+}
+
+static void open_log(ui_presets *u, const char *path) {
+    view_free(u);
+    size_t len = 0;
+    char *text = read_file(path, &len);
+    if (!text) { message(u, UI_LOGS, "Can't read that log."); return; }
+    char *start = text;
+    if (len > VIEW_MAX_BYTES) { start = text + len - VIEW_MAX_BYTES; start = strchr(start, '\n') ? strchr(start, '\n') + 1 : start; }
+    int cap = 1024;
+    u->vlines = malloc(sizeof *u->vlines * cap);
+    for (char *p = start; p && *p;) {
+        char *nl = strchr(p, '\n');
+        size_t l = nl ? (size_t)(nl - p) : strlen(p);
+        char raw[1024];
+        if (l >= sizeof raw) l = sizeof raw - 1;
+        memcpy(raw, p, l); raw[l] = 0;
+        for (char *q = raw; *q; q++) if ((unsigned char)*q < 0x20 && *q != '\t') *q = ' ';
+        char *line = malloc(1200);
+        expand_tabs(raw, line, 1200);
+        if (u->nvlines == cap) { cap *= 2; u->vlines = realloc(u->vlines, sizeof *u->vlines * cap); }
+        u->vlines[u->nvlines++] = line;
+        p = nl ? nl + 1 : NULL;
+    }
+    free(text);
+    const char *b = strrchr(path, '/');
+    snprintf(u->vtitle, sizeof u->vtitle, "%s%s", b ? b + 1 : path, len > VIEW_MAX_BYTES ? " (last 4 MB)" : "");
+    u->screen = UI_LOG_VIEW;
+}
+
+static void save_found_list(ui_presets *u) {
+    char src[700], dst[800], name[96];
+    hosts_state_path(src, sizeof src, u->cfg->app_dir, u->subnet);
+    char *ips = read_file(src, NULL);
+    if (!ips || !*ips) { free(ips); message(u, UI_DONE, "No hosts to save."); return; }
+    snprintf(name, sizeof name, "found-%s.txt", u->subnet);
+    for (char *q = name; *q; q++) if (*q == '/') *q = '_';
+    char tdir[700];
+    snprintf(tdir, sizeof tdir, "%s/targets", u->cfg->app_dir);
+    mkdirs(tdir);
+    snprintf(dst, sizeof dst, "%s/%s", tdir, name);
+    FILE *f = fopen(dst, "w");
+    if (!f) { free(ips); message(u, UI_DONE, "Couldn't write the target list."); return; }
+    fprintf(f, "# Hosts found by \"Find hosts\" on %s. Edit freely.\n%s", u->subnet, ips);
+    fclose(f);
+    free(ips);
+    char m[300];
+    snprintf(m, sizeof m, "Saved %d host%s to targets/%s. Pick it in \"Common open ports\" or \"Service versions\".",
+             u->found_count, u->found_count == 1 ? "" : "s", name);
+    message(u, UI_LIST, m);
+}
+
+/* ---- buttons ---- */
 
 static void system_item(ui_presets *u, int which) {
     char err[200] = "", busybox[600];
@@ -364,11 +508,15 @@ static void system_item(ui_presets *u, int which) {
         if (timesrc_ntp_start(busybox, u->cfg->ntp_server, 15)) { message(u, UI_LIST, "A clock sync is already running."); return; }
         u->ntp_reported = 0;
         message(u, UI_LIST, "Syncing clock over NTP...");
-    } else {
+    } else if (which == SYS_SETTIME) {
         time_t now = time(NULL);
         localtime_r(&now, &u->tm_edit);
         u->tfield = 0;
         u->screen = UI_SET_TIME;
+    } else if (which == SYS_LOGS) {
+        start_logs(u);
+    } else {
+        u->screen = UI_HELP;
     }
 }
 
@@ -431,6 +579,7 @@ void uip_button(ui_presets *u, fk_button b) {
         int maxs = u->out_n > OUT_VISIBLE ? u->out_n - OUT_VISIBLE : 0;
         if (b == FK_BTN_B && u->screen == UI_RUNNING) { u->cancelled = 1; runner_cancel(u->r); }
         else if ((b == FK_BTN_B || b == FK_BTN_A) && u->screen == UI_DONE) u->screen = UI_LIST;
+        else if (b == FK_BTN_Y && u->screen == UI_DONE && u->found_count > 0) { save_found_list(u); break; }
         else if (b == FK_BTN_UP) u->out_scroll++;
         else if (b == FK_BTN_DOWN) u->out_scroll--;
         else if (b == FK_BTN_L1) u->out_scroll += OUT_VISIBLE;
@@ -440,6 +589,30 @@ void uip_button(ui_presets *u, fk_button b) {
         break;
     }
     case UI_SET_TIME: set_time_button(u, b); break;
+    case UI_LOGS:
+        if (b == FK_BTN_UP) move(&u->pick_sel, &u->pick_top, u->npick, -1, LIST_VISIBLE);
+        else if (b == FK_BTN_DOWN) move(&u->pick_sel, &u->pick_top, u->npick, 1, LIST_VISIBLE);
+        else if (b == FK_BTN_A || b == FK_BTN_START) open_log(u, u->pick_val[u->pick_sel]);
+        else if (b == FK_BTN_B) u->screen = UI_LIST;
+        break;
+    case UI_LOG_VIEW: {
+        int page = OUT_VISIBLE, maxtop = u->nvlines > page ? u->nvlines - page : 0;
+        if (b == FK_BTN_DOWN) u->vtop++;
+        else if (b == FK_BTN_UP) u->vtop--;
+        else if (b == FK_BTN_R1) u->vtop += page;
+        else if (b == FK_BTN_L1) u->vtop -= page;
+        else if (b == FK_BTN_R2) u->vtop = maxtop;
+        else if (b == FK_BTN_L2) u->vtop = 0;
+        else if (b == FK_BTN_RIGHT) u->vleft += 40;
+        else if (b == FK_BTN_LEFT) u->vleft = u->vleft >= 40 ? u->vleft - 40 : 0;
+        else if (b == FK_BTN_B) { view_free(u); u->screen = UI_LOGS; break; }
+        if (u->vtop > maxtop) u->vtop = maxtop;
+        if (u->vtop < 0) u->vtop = 0;
+        break;
+    }
+    case UI_HELP:
+        if (b == FK_BTN_A || b == FK_BTN_B || b == FK_BTN_START) u->screen = UI_LIST;
+        break;
     case UI_MESSAGE:
         if (b == FK_BTN_A || b == FK_BTN_B || b == FK_BTN_START) u->screen = u->msg_back;
         break;
@@ -490,28 +663,71 @@ static void hint(fk_canvas *c, const char *s) {
     gfx_text(c, 8, c->h - FK_CELL_H - 2, s, FK_DIM, 0x0B0F12);
 }
 
+static const char *target_tag(preset_target t) {
+    switch (t) {
+    case PT_SUBNET: return "subnet";
+    case PT_LIST: return "list";
+    case PT_SINGLE: return "1 host";
+    default: return "";
+    }
+}
+
+static void section(fk_canvas *c, int y, const char *title) {
+    gfx_text(c, 8, y, title, FK_DIM, BG);
+    int x = 8 + ((int)strlen(title) + 1) * FK_CELL_W;
+    gfx_fill(c, x, y + 8, c->w - x - 8, 1, 0x2A333C);
+}
+
 static void draw_list(ui_presets *u, fk_canvas *c, int y0) {
     draw_net_line(u, c, y0 + 4);
-    int y = y0 + 28, n = list_len(u);
+    int y = y0 + 24, n = list_len(u);
     for (int i = u->top; i < n && i < u->top + LIST_VISIBLE; i++) {
-        char label[160];
-        if (i < u->np) snprintf(label, sizeof label, "%s", u->p[i].name);
-        else if (i - u->np == SYS_SSH)
-            snprintf(label, sizeof label, "SSH: %s (port %d)", sshd_running() ? "on" : "off", u->cfg->ssh_port);
-        else if (i - u->np == SYS_NTP) snprintf(label, sizeof label, "Sync clock (NTP)%s", timesrc_ntp_running() ? " - running" : "");
-        else snprintf(label, sizeof label, "Set clock");
+        if (i == u->top || i == u->np) {
+            if (i < u->np) section(c, y, "CHECKS");
+            else section(c, y, "SYSTEM");
+            y += FK_CELL_H + 2;
+        }
         int sel = i == u->sel;
-        uint32_t bg = sel ? FK_ACCENT : BG, fg = sel ? 0x0B0F12 : (i < u->np ? FK_FG : FK_DIM);
+        uint32_t bg = sel ? FK_ACCENT : BG, fg = sel ? 0x0B0F12 : FK_FG;
         gfx_fill(c, 4, y, c->w - 8, FK_CELL_H + 4, bg);
-        gfx_text(c, 12, y + 2, label, fg, bg);
-        if (i == u->np - 1 && i + 1 < u->top + LIST_VISIBLE) { y += 6; gfx_fill(c, 12, y + FK_CELL_H + 4, c->w - 24, 1, 0x2A333C); }
+        gfx_text(c, 12, y + 2, uip_list_label(u, i), fg, bg);
+        if (i < u->np) {
+            /* right side: last result this session, then the target type */
+            int rx = c->w - 12;
+            const char *tag = target_tag(u->p[i].target);
+            if (*tag) {
+                rx -= (int)strlen(tag) * FK_CELL_W;
+                gfx_text(c, rx, y + 2, tag, sel ? 0x0B0F12 : FK_DIM, bg);
+                rx -= FK_CELL_W * 2;
+            }
+            const char *last = uip_last_result(u, i);
+            if (last) {
+                int ok = !strcmp(last, "exit 0");
+                char badge[24];
+                snprintf(badge, sizeof badge, "%s %s", ok ? "\xe2\x9c\x93" : "!", ok ? "ok" : last);
+                int bw = 0;
+                for (const char *q = badge; *q;) { utf8_next(&q); bw++; }
+                rx -= bw * FK_CELL_W;
+                gfx_text(c, rx, y + 2, badge, sel ? 0x0B0F12 : (ok ? 0x81C784 : FK_WARN), bg);
+            }
+        }
         y += FK_CELL_H + 6;
     }
+    int dy = c->h - 3 * FK_CELL_H - 10;
+    gfx_fill(c, 8, dy - 6, c->w - 16, 1, 0x2A333C);
     if (u->sel < u->np && u->p[u->sel].desc[0])
-        wrap_text(c, 8, c->h - 3 * FK_CELL_H - 6, 78, u->p[u->sel].desc, FK_FG, 2);
-    char tl[120];
+        wrap_text(c, 8, dy, 78, u->p[u->sel].desc, FK_FG, 2);
+    else if (u->sel >= u->np) {
+        static const char *sys_desc[SYS_COUNT] = {
+            "Key-only SSH on the device. Put your public key in FieldKit/ssh/authorized_keys.",
+            "Set the clock from the network so log times are trustworthy.",
+            "Set the clock by hand when there's no internet.",
+            "Read preset logs and shell transcripts on the device.",
+            "Buttons for each mode and where things are saved."};
+        wrap_text(c, 8, dy, 78, sys_desc[u->sel - u->np], FK_DIM, 2);
+    }
+    char tl[120], h[200];
     timesrc_label(tl, sizeof tl);
-    char h[200];
     snprintf(h, sizeof h, "A select   Menu terminal   clock: %s", tl);
     hint(c, h);
 }
@@ -569,7 +785,11 @@ static void draw_confirm(ui_presets *u, fk_canvas *c, int y0) {
 static void draw_output(ui_presets *u, fk_canvas *c, int y0) {
     preset *p = &u->p[u->cur];
     char title[200];
-    if (u->screen == UI_RUNNING) snprintf(title, sizeof title, "%s - running...", p->name);
+    if (u->screen == UI_RUNNING) {
+        static const char spin[] = "|/-\\";
+        long el = (ms_now() - u->run_started) / 1000;
+        snprintf(title, sizeof title, "%s  %c running %ld:%02ld", p->name, spin[(ms_now() / 250) % 4], el / 60, el % 60);
+    }
     else if (u->cancelled) snprintf(title, sizeof title, "%s - cancelled", p->name);
     else snprintf(title, sizeof title, "%s - exit %d", p->name, u->exit_code);
     gfx_text(c, 8, y0 + 4, title, u->screen == UI_RUNNING ? FK_ACCENT : (u->exit_code || u->cancelled ? FK_WARN : FK_ACCENT), BG);
@@ -583,6 +803,7 @@ static void draw_output(ui_presets *u, fk_canvas *c, int y0) {
         y += FK_CELL_H;
     }
     if (u->screen == UI_RUNNING) hint(c, "B cancel   Up/Down/L1/R1 scroll");
+    else if (u->found_count > 0) hint(c, "Y save hosts as target list   A/B back");
     else {
         char h[300];
         const char *base = strrchr(u->log_path, '/');
@@ -610,6 +831,50 @@ static void draw_set_time(ui_presets *u, fk_canvas *c, int y0) {
     hint(c, "A set   B back");
 }
 
+static void draw_log_view(ui_presets *u, fk_canvas *c, int y0) {
+    char t[200];
+    snprintf(t, sizeof t, "%s  (%d-%d of %d)", u->vtitle, u->nvlines ? u->vtop + 1 : 0,
+             u->vtop + OUT_VISIBLE < u->nvlines ? u->vtop + OUT_VISIBLE : u->nvlines, u->nvlines);
+    gfx_text(c, 8, y0 + 4, t, FK_ACCENT, BG);
+    int y = y0 + 26;
+    for (int i = u->vtop; i < u->nvlines && i < u->vtop + OUT_VISIBLE; i++) {
+        const char *l = u->vlines[i];
+        size_t len = strlen(l);
+        char line[81];
+        snprintf(line, sizeof line, "%.80s", (size_t)u->vleft < len ? l + u->vleft : "");
+        uint32_t fg = l[0] == '#' || !strncmp(l, "---", 3) ? FK_ACCENT : FK_FG;
+        gfx_text(c, 0, y, line, fg, BG);
+        y += FK_CELL_H;
+    }
+    hint(c, "Up/Down line  L1/R1 page  L2/R2 top/end  Left/Right pan  B back");
+}
+
+static void draw_help(fk_canvas *c, int y0) {
+    static const char *lines[] = {
+        "TERMINAL (keyboard shown)",
+        "  D-pad move   A type   B backspace   X space   Y tab   Start enter",
+        "  L1/R1 layer (abc / ABC / keys)   L2 ctrl next key   R2 esc",
+        "  Select hide keyboard   bottom row: quick commands",
+        "TERMINAL (keyboard hidden)",
+        "  D-pad arrows   L1/R1 scroll back/forward   L2 Ctrl-C",
+        "PRESETS",
+        "  Up/Down choose   A select   B back   Y save found hosts",
+        "EVERYWHERE",
+        "  Menu switch Terminal/Presets   hold Menu exit",
+        "FILES (App/FieldKit/)",
+        "  targets/*.txt  one IP, range or hostname per line",
+        "  logs/  preset logs    logs/sessions/  shell transcripts",
+        "  ssh/authorized_keys  your public key for SSH (port 2222)",
+        "  fieldkit.conf  settings    presets.conf  checks",
+    };
+    int y = y0 + 6;
+    for (size_t i = 0; i < sizeof lines / sizeof *lines; i++) {
+        gfx_text(c, 8, y, lines[i], lines[i][0] == ' ' ? FK_FG : FK_ACCENT, BG);
+        y += FK_CELL_H + (lines[i][0] == ' ' ? 2 : 4);
+    }
+    hint(c, "A/B back");
+}
+
 void uip_draw(ui_presets *u, fk_canvas *c, int y0) {
     gfx_fill(c, 0, y0, c->w, c->h - y0, BG);
     refresh_net(u, 0);
@@ -619,9 +884,24 @@ void uip_draw(ui_presets *u, fk_canvas *c, int y0) {
     case UI_CONFIRM: draw_confirm(u, c, y0); break;
     case UI_RUNNING: case UI_DONE: draw_output(u, c, y0); break;
     case UI_SET_TIME: draw_set_time(u, c, y0); break;
-    case UI_MESSAGE:
-        wrap_text(c, 24, y0 + 60, 72, u->msg, FK_FG, 10);
+    case UI_MESSAGE: {
+        int lines = wrap_text_skip(c, 0, -1000, 66, u->msg, FK_FG, 0, 0);
+        if (lines > 12) lines = 12;
+        int bh = lines * FK_CELL_H + 32, by = y0 + (c->h - y0 - bh) / 2 - 20;
+        gfx_fill(c, 40, by, c->w - 80, bh, 0x2A333C);
+        gfx_fill(c, 42, by + 2, c->w - 84, bh - 4, 0x161C22);
+        gfx_fill(c, 42, by + 2, 4, bh - 4, FK_ACCENT);
+        wrap_text(c, 60, by + 16, 66, u->msg, FK_FG, 12);
         hint(c, "A/B ok");
         break;
+    }
+    case UI_LOGS:
+        draw_pick(u, c, y0);
+        gfx_fill(c, 0, y0, c->w, 20, BG);
+        gfx_text(c, 8, y0 + 4, "Logs (newest first):", FK_ACCENT, BG);
+        hint(c, "A open   B back");
+        break;
+    case UI_LOG_VIEW: draw_log_view(u, c, y0); break;
+    case UI_HELP: draw_help(c, y0); break;
     }
 }

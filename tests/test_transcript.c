@@ -1,6 +1,7 @@
 #include "t.h"
 #include "../src/transcript.h"
 #include "../src/vtscreen.h"
+#include "../src/config.h"
 #include <stdlib.h>
 
 static char *slurp(FILE *f) {
@@ -126,4 +127,23 @@ TEST(vts_finish_in_altscreen_keeps_primary) {
     T_CONTAINS(out, "PRIMARY-LINE");
     T_CONTAINS(out, "PAGER-VIEW");
     free(out); vts_free(v); fclose(f);
+}
+
+#include <fcntl.h>
+#include <unistd.h>
+TEST(log_create_unique_and_cloexec) {
+    char d[64]; strcpy(d, "/tmp/fk_lc_XXXXXX"); mkdtemp(d);
+    time_t t = time(NULL);
+    char p1[512], p2[512];
+    FILE *a = log_create(p1, sizeof p1, d, t, "findhosts");
+    FILE *b = log_create(p2, sizeof p2, d, t, "findhosts");
+    T_ASSERT(a != NULL && b != NULL);
+    T_ASSERT(strcmp(p1, p2) != 0);
+    T_CONTAINS(p2, "-findhosts-2.log");
+    T_ASSERT(fcntl(fileno(a), F_GETFD) & FD_CLOEXEC);
+    fputs("first", a); fclose(a); fclose(b);
+    char *s = read_file(p1, NULL);
+    T_EQ_STR(s, "first");          /* the second open did not truncate the first */
+    free(s);
+    char c[128]; snprintf(c, sizeof c, "rm -rf '%s'", d); system(c);
 }

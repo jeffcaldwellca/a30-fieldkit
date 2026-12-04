@@ -25,7 +25,7 @@ static int in_fds[MAX_INPUTS], n_in, grabbed_fd = -1;
 static const fk_config *cfg_ref;
 
 static int open_fb(void) {
-    fb_fd = open("/dev/fb0", O_RDWR);
+    fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
     if (fb_fd < 0) return -1;
     if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &vinfo) || ioctl(fb_fd, FBIOGET_FSCREENINFO, &finfo)) return -1;
     fb_len = finfo.smem_len;

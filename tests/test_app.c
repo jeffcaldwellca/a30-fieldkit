@@ -56,3 +56,25 @@ static void sigterm_test(int sig) {
 
 TEST(app_sigterm_closes_logs_and_jobs) { sigterm_test(SIGTERM); }
 TEST(app_sigint_closes_logs_and_jobs) { sigterm_test(SIGINT); }
+
+TEST(app_session_log_not_inherited_by_shell) {
+    char app[64]; strcpy(app, "/tmp/fk_app_XXXXXX"); mkdtemp(app);
+    char conf[128]; snprintf(conf, sizeof conf, "%s/fieldkit.conf", app);
+    FILE *f = fopen(conf, "w"); fputs("[terminal]\nshell = /bin/sh\n", f); fclose(f);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setenv("SDL_VIDEODRIVER", "dummy", 1);
+        setenv("SDL_NO_SIGNAL_HANDLERS", "1", 1);
+        execl("build/fieldkit", "fieldkit", "--app-dir", app, "--type",
+              "echo LEAK:$(lsof -p $$ -Fn 2>/dev/null | grep -c 'device[.]log')\r", (char *)NULL);
+        _exit(127);
+    }
+    usleep(2500000);
+    kill(pid, SIGTERM);
+    int st; waitpid(pid, &st, 0);
+    char *log = session_log(app);
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, "LEAK:0");
+    free(log);
+    char c[200]; snprintf(c, sizeof c, "rm -rf '%s'", app); system(c);
+}

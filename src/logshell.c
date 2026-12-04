@@ -71,7 +71,8 @@ int logshell_main(const fk_config *cfg) {
         /* scp/sftp/one-off commands: record the command, pass the bytes through untouched. */
         char path[800];
         snprintf(path, sizeof path, "%s/ssh-commands.log", dir);
-        FILE *f = fopen(path, "a");
+        int afd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        FILE *f = afd >= 0 ? fdopen(afd, "a") : NULL;
         if (f) {
             time_t t = time(NULL);
             struct tm tm; localtime_r(&t, &tm);
@@ -94,8 +95,7 @@ int logshell_main(const fk_config *cfg) {
     FILE *log = NULL;
     if (cfg->sessions_log) {
         char path[800];
-        log_name(path, sizeof path, dir, time(NULL), "ssh");
-        log = fopen(path, "w");
+        log = log_create(path, sizeof path, dir, time(NULL), "ssh");
         if (log) {
             netinfo ni;
             netinfo_read(cfg->iface, &ni);

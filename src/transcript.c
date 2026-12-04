@@ -1,5 +1,7 @@
 #include "transcript.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -38,4 +40,22 @@ int mkdirs(const char *path) {
         *p = '/';
     }
     return (mkdir(buf, 0755) && errno != EEXIST) ? -1 : 0;
+}
+
+FILE *log_create(char *path_out, size_t n, const char *dir, time_t t, const char *suffix) {
+    char base[600];
+    log_name(base, sizeof base, dir, t, suffix);          /* .../YYYYMMDD-HHMMSS-suffix.log */
+    size_t bl = strlen(base);
+    for (int i = 1; i < 100; i++) {
+        if (i == 1) snprintf(path_out, n, "%s", base);
+        else snprintf(path_out, n, "%.*s-%d.log", (int)(bl - 4), base, i);
+        int fd = open(path_out, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "w");
+            if (!f) close(fd);
+            return f;
+        }
+        if (errno != EEXIST) return NULL;
+    }
+    return NULL;
 }

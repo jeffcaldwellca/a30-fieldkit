@@ -248,8 +248,7 @@ static void run(ui_presets *u) {
     snprintf(sdir, sizeof sdir, "%s/state", u->cfg->app_dir);
     mkdirs(sdir);
     if (mkdirs(dir)) { message(u, UI_LIST, "Cannot create the logs folder on the SD card."); return; }
-    log_name(u->log_path, sizeof u->log_path, dir, time(NULL), p->id);
-    u->log = fopen(u->log_path, "w");
+    u->log = log_create(u->log_path, sizeof u->log_path, dir, time(NULL), p->id);
     if (!u->log) { message(u, UI_LIST, "Cannot write the log file on the SD card."); return; }
     log_context ctx;
     refresh_net(u, 1);

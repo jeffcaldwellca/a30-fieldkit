@@ -87,8 +87,7 @@ static void open_session_log(app *a) {
     char dir[700];
     snprintf(dir, sizeof dir, "%s/logs/sessions", a->cfg.app_dir);
     if (mkdirs(dir)) return;
-    log_name(a->sess_path, sizeof a->sess_path, dir, time(NULL), "device");
-    a->sess = fopen(a->sess_path, "w");
+    a->sess = log_create(a->sess_path, sizeof a->sess_path, dir, time(NULL), "device");
     if (!a->sess) return;
     log_context ctx;
     fill_context(a, &ctx);
@@ -103,6 +102,11 @@ static void start_shell(app *a) {
     char *env[] = {a->env_home, a->env_env, NULL};
     a->t = term_open(a->cfg.shell, term_rows_for(a), FK_W / FK_CELL_W, a->sess, env);
     a->sess_start = now_ms();
+    if (!a->t && a->sess) {      /* couldn't get a pty: close the log properly */
+        log_footer(a->sess, "failed to start shell", 0);
+        fclose(a->sess);
+        a->sess = NULL;
+    }
 }
 
 static void end_shell(app *a) {

@@ -17,6 +17,9 @@ typedef struct {
 void log_header(FILE *f, const char *kind, const log_context *ctx, const char *const *extra_kv, int nextra);
 void log_footer(FILE *f, const char *status, double seconds);
 void log_name(char *out, size_t n, const char *dir, time_t t, const char *suffix);
+/* Creates <dir>/YYYYMMDD-HHMMSS-<suffix>.log exclusively (adds -2, -3... if taken),
+ * close-on-exec, and writes the chosen path to path_out. NULL on failure. */
+FILE *log_create(char *path_out, size_t n, const char *dir, time_t t, const char *suffix);
 /* mkdir -p */
 int mkdirs(const char *path);
 #endif

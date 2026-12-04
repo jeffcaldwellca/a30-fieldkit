@@ -24,8 +24,9 @@ ready to drop into a report.
 It doesn't do over-the-air Wi-Fi attacks, and the A30 has no hardware for them
 (2.4 GHz Wi-Fi only; no Bluetooth, NFC, RFID, IR or sub-GHz radio).
 
-> **Status: v0.1.0, early release.** Everything is tested on macOS and in ARMv7
-> Linux containers, but it hasn't yet been checked on a physical A30. See the
+> **Status: v0.1.0, early release.** Everything is tested with the desktop build
+> (macOS and Linux) and in ARMv7 Linux containers, but it hasn't yet been checked
+> on a physical A30. See the
 > [on-device checklist](#on-device-checklist), and please
 > [open an issue](../../issues/new/choose) with what you find.
 
@@ -237,8 +238,9 @@ if you upgrade libvterm.
 
 ## On-device checklist
 
-Verified so far: macOS (unit tests and screenshots), plus ARMv7 Linux containers
-(Alpine, and Debian/glibc with the SD layout mounted at `/mnt/SDCARD`). Still to
+Verified so far: the desktop build on macOS and Linux (unit tests, in CI on every
+push), plus ARMv7 Linux containers (Alpine, and Debian/glibc with the SD layout
+mounted at `/mnt/SDCARD`). Still to
 check on the A30 itself:
 
 - [ ] Field Kit Probe: the arrow points up and `probe.log` lists every button.

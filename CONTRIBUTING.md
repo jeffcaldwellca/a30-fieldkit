@@ -22,6 +22,6 @@ the scope explicit. Over-the-air attacks are out of scope.
 
 ## Style
 
-C11, no dependencies beyond libvterm and (on macOS) SDL2. Keep files focused,
+C11, no dependencies beyond libvterm, plus SDL2 for the desktop build. Keep files focused,
 check every return value that can fail, and avoid unbounded loops or allocations
 driven by input.

@@ -1,6 +1,6 @@
 # Publishing and releasing
 
-## GitHub repository settings
+## Repository settings (maintainers)
 
 - **Name:** `a30-fieldkit`
 - **Description:** Pocket terminal and network checker for the Miyoo A30
@@ -14,11 +14,9 @@
   security), which `SECURITY.md` points to.
 - **Social preview:** `docs/images/presets.png` works (Settings → General).
 
-With the GitHub CLI, from the repo root (creates the public repo and pushes `main`):
+To apply the topics with the GitHub CLI, from the repo root:
 
 ```sh
-gh repo create a30-fieldkit --public --source . --push \
-  --description "Pocket terminal and network checker for the Miyoo A30 (spruceOS): on-screen-keyboard shell, key-only SSH, scoped one-button nmap checks, everything logged. For authorised security testing."
 gh repo edit --enable-wiki=false \
   --add-topic miyoo-a30,spruceos,handheld,pentesting,security-tools,network-scanner,nmap,terminal-emulator,libvterm,ssh,embedded-linux,armv7,c
 ```

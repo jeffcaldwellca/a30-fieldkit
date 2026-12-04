@@ -616,7 +616,7 @@ static void system_item(ui_presets *u, int which) {
         snprintf(m, sizeof m, "SSH running. Connect with: ssh -p %d root@%s", u->cfg->ssh_port, ip);
         message(u, UI_LIST, m);
     } else if (which == SYS_NTP) {
-        if (timesrc_kind() == TS_SYSTEM) { message(u, UI_LIST, "The Mac build uses the system clock."); return; }
+        if (timesrc_kind() == TS_SYSTEM) { message(u, UI_LIST, "The desktop build uses the system clock."); return; }
         if (timesrc_ntp_start(busybox, u->cfg->ntp_server, 15)) { message(u, UI_LIST, "A clock sync is already running."); return; }
         u->ntp_reported = 0;
         message(u, UI_LIST, "Syncing clock over NTP...");

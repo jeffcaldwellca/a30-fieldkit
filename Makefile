@@ -29,8 +29,8 @@ else
 endif
 LIBS := -lutil
 
-.PHONY: all mac desktop test clean font asan device dist ubsan-arm check-dist check-extra sources release
-all: mac
+.PHONY: all desktop test clean font asan device dist ubsan-arm check-dist check-extra sources release
+all: desktop
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
 	@mkdir -p $(dir $@)
@@ -53,9 +53,8 @@ test: $(BUILD)/tests_bin $(BUILD)/fieldkit-if-present
 
 # Tests that exec the app binary (log-shell) need it built first when main.c exists.
 $(BUILD)/fieldkit-if-present:
-	@if [ -f src/main.c ]; then $(MAKE) --no-print-directory mac; fi
+	@if [ -f src/main.c ]; then $(MAKE) --no-print-directory desktop; fi
 
-mac: $(BUILD)/fieldkit
 desktop: $(BUILD)/fieldkit
 $(BUILD)/fieldkit: src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(PLAT_CFLAGS) -o $@ src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a $(PLAT_LIBS) $(LIBS)

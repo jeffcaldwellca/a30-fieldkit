@@ -1,7 +1,8 @@
 # A30 Field Kit - Design
 
 Date: 2026-12-03
-Status: implemented in v0.1.0 (the README is the up-to-date reference)
+Status: implemented in v0.1.0. This is the original design; the README is the
+up-to-date reference, and notes below mark where the build differs.
 
 ## Intent and why
 
@@ -25,8 +26,8 @@ and network checker**, not a Flipper Zero or Wi-Fi Pineapple replacement.
    results viewer.
 4. **Evidence log**: every preset run and every shell session (on-device and
    SSH) saved to the SD card with timestamp and network context.
-5. **Mac development build**: the same app runs in a window on macOS so most
-   work and testing happens without the device.
+5. **Desktop development build**: the same app runs in a window on macOS or
+   Linux so most work and testing happens without the device.
 6. Lives alongside spruceOS as a normal app; games and the rest of the device
    keep working.
 
@@ -89,10 +90,10 @@ inherited keyboard layout that is hard to change.
 **B. One custom app on a proven terminal engine - chosen.** A single native app
 written for the A30 screen and buttons with a Terminal mode and a Presets mode,
 using an established terminal-emulation library rather than a home-grown one,
-plus a Mac build for development. More up-front work, but one coherent tool
+plus a desktop build for development. More up-front work, but one coherent tool
 with controls designed for this device.
 
-The tester picked **B**.
+**B** was chosen.
 
 ## Design
 
@@ -103,7 +104,7 @@ Single C11 program, `fieldkit`, in three layers:
 1. **Platform layer** (swappable at build time)
    - *Device*: draws to the Linux framebuffer (`/dev/fb0`) with rotation
      support; reads buttons from evdev. No SDL dependency on the device.
-   - *Mac*: SDL2 window at 640×480 (optionally 2× scaled); Mac keyboard keys
+   - *Desktop*: SDL2 window at 640×480 (optionally 2× scaled); keyboard keys
      mapped to A30 buttons, plus direct typing passthrough for convenience.
 2. **Core**
    - Terminal: `libvterm` (MIT, used by Neovim) handles emulation; the app owns
@@ -164,7 +165,7 @@ list). Starter set:
 Target lists are plain text files in `FieldKit/targets/`, one IP, CIDR range
 or hostname per line, `#` comments.
 
-**Where `single-target` targets come from** *(designer's call)*: the picker
+**Where `single-target` targets come from**: the picker
 shows (1) entries from the target-list files, (2) the current gateway, and
 (3) hosts found by the most recent "Find hosts on this network" run on the
 *current* subnet (the app keeps that result per subnet). There is no free
@@ -183,7 +184,7 @@ Each preset run writes `FieldKit/logs/YYYYMMDD-HHMMSS-<preset>.log` with a
 header (timestamp, interface IP/mask, gateway, SSID, exact command, targets)
 followed by full output and exit status.
 
-**Shell session logging (on by default; tester's decision).** Every shell
+**Shell session logging (on by default).** Every shell
 session, on the device and over SSH, is saved as a plain-text transcript in
 `FieldKit/logs/sessions/YYYYMMDD-HHMMSS-<device|ssh>.log`, with the same header
 (time and time source, IP, SSID) plus the SSH client address for SSH sessions.
@@ -199,7 +200,7 @@ screen only. A single setting in `fieldkit.conf` turns logging off.
   to the SSH client untouched, and feeds a libvterm instance used only to
   produce the transcript. Same rendering code, no separate recorder.
 
-### Device clock *(designer's call)*
+### Device clock
 
 The A30 likely has no clock that keeps time while powered off, and client
 networks may have no internet. The app tries NTP when the app starts and when
@@ -241,31 +242,28 @@ if the kernel's Wi-Fi driver supports it. The app puts `FieldKit/bin` first in
 
 ### Build and repo
 
-- Repo: `~/Development/tools/a30-fieldkit`.
-- `make mac` builds the SDL2 desktop version (SDL2 via Homebrew).
-- `make device` cross-compiles a static ARMv7 binary (Zig's `cc` targeting
-  `arm-linux-musleabihf`, or a musl cross toolchain in Docker; builder's
-  choice) and assembles the SD-card folder under `dist/`.
+- `make desktop` builds the SDL2 desktop version (macOS or Linux).
+- `make dist` builds a static ARMv7 binary in an Alpine container under
+  emulation and assembles the SD-card folder under `dist/`.
 - Third-party tool builds are scripted so they can be reproduced.
 
 ### Testing
 
-- Unit tests (run on Mac) for the keyboard state machine, config/preset parsing,
+- Unit tests (run on the desktop, in CI) for the keyboard state machine, config/preset parsing,
   subnet/scope computation, and log header formatting.
-- Mac build exercised by hand for terminal correctness (`vi`, `less`, `top`).
+- Desktop build exercised by hand for terminal correctness (`vi`, `less`, `top`).
 - On-device checklist: display orientation, button codes, pty shell, each
   preset, SSH key login, clean exit back to spruceOS.
 
 ## Distribution
 
-Personal use only (tester's decision). Build scripts output binaries for the
-tester's own SD card; no source bundles, licence packaging, or first-run
-defaults for other users. `dist/` and built third-party binaries are not
-committed to any public repo.
+Releases are built by CI from a version tag: the SD-card zip, the corresponding
+source for every bundled GPL, LGPL or NPSL package, and a licence list
+(`THIRD_PARTY.txt`) in each build. `dist/` and built third-party binaries are not
+committed to the repository.
 
 ## Left to the builder
 
-Font choice, colours and visual style; exact config file syntax; whether to use
-Zig or a Docker toolchain; which optional tools build cleanly (drop any that
-don't); the probe tool's exact form; the order of work, as long as the Mac build
-comes first.
+Font choice, colours and visual style; exact config file syntax; which optional
+tools build cleanly (drop any that don't); the probe tool's exact form; the order
+of work, as long as the desktop build comes first.

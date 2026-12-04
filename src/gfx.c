@@ -73,3 +73,29 @@ int gfx_text(fk_canvas *c, int x, int y, const char *s, uint32_t fg, uint32_t bg
     }
     return cols;
 }
+
+static inline void put_px(uint8_t *dst, int stride, int bpp, int x, int y, uint32_t rgb) {
+    if (bpp == 16) {
+        uint16_t v = (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
+        ((uint16_t *)(dst + (size_t)y * stride))[x] = v;
+    } else {
+        ((uint32_t *)(dst + (size_t)y * stride))[x] = rgb | 0xFF000000u;
+    }
+}
+
+void rotate_blit(const fk_canvas *src, uint8_t *dst, int dst_w, int dst_h, int stride, int bpp, int rotation) {
+    int W = src->w, H = src->h;
+    for (int y = 0; y < H; y++) {
+        const uint32_t *row = src->px + (size_t)y * W;
+        for (int x = 0; x < W; x++) {
+            int dx, dy;
+            switch (rotation) {
+            case 90:  dx = H - 1 - y; dy = x; break;
+            case 180: dx = W - 1 - x; dy = H - 1 - y; break;
+            case 270: dx = y; dy = W - 1 - x; break;
+            default:  dx = x; dy = y; break;
+            }
+            if (dx < dst_w && dy < dst_h) put_px(dst, stride, bpp, dx, dy, row[x] & 0xFFFFFF);
+        }
+    }
+}

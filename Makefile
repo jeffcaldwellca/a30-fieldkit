@@ -24,7 +24,7 @@ else
 endif
 LIBS := -lutil
 
-.PHONY: all mac test clean font
+.PHONY: all mac test clean font asan
 all: mac
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
@@ -59,3 +59,11 @@ font:
 
 clean:
 	rm -rf $(BUILD)
+
+# Hostile-input checks under AddressSanitizer/UBSan (covers vendored libvterm).
+ASAN := -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1
+asan:
+	@mkdir -p $(BUILD)/asan
+	$(CC) -std=c11 $(ASAN) -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE $(CPPFLAGS) -w -o $(BUILD)/asan/tests \
+	  tests/test_main.c tests/test_vterm_hostile.c third_party/libvterm/src/*.c
+	./$(BUILD)/asan/tests

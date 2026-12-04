@@ -1,5 +1,5 @@
-#ifndef FK_H
-#define FK_H
+#ifndef FK_FK_H
+#define FK_FK_H
 #include <stdint.h>
 
 #define FK_VERSION "0.1.0"

@@ -157,3 +157,9 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
     free(e);
     return rc;
 }
+
+int keymap_button_for_code(const fk_config *c, int code) {
+    for (int b = 0; b < FK_BTN_COUNT; b++)
+        if (c->keycode[b] == code) return b;
+    return -1;
+}

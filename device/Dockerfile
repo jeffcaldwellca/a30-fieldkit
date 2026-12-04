@@ -1,0 +1,5 @@
+FROM --platform=linux/arm/v7 alpine:3.22
+RUN apk add --no-cache build-base linux-headers python3 \
+    busybox-static dropbear dropbear-dbclient dropbear-scp dropbear-ssh nmap nmap-scripts nmap-nselibs \
+    curl tmux ca-certificates-bundle file
+WORKDIR /src

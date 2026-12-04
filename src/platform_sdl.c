@@ -1,4 +1,5 @@
 /* macOS development backend: SDL2 window, Mac keys mapped to A30 buttons. */
+#include <stdio.h>
 #include "platform.h"
 #include <SDL.h>
 #include <poll.h>
@@ -11,17 +12,23 @@ static int passthrough;
 
 int plat_init(const fk_config *cfg) {
     (void)cfg;
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) return -1;
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) goto fail;
     win = SDL_CreateWindow("Field Kit", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                            FK_W * 2, FK_H * 2, SDL_WINDOW_ALLOW_HIGHDPI);
-    if (!win) return -1;
+    if (!win) goto fail;
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if (!ren) return -1;
+    /* No GPU (CI, VMs, the dummy video driver): the software renderer is plenty. */
+    if (!ren) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    if (!ren) goto fail;
     SDL_RenderSetLogicalSize(ren, FK_W, FK_H);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, FK_W, FK_H);
+    if (!tex) goto fail;
     SDL_StopTextInput();
-    return tex ? 0 : -1;
+    return 0;
+fail:
+    fprintf(stderr, "fieldkit: SDL: %s\n", SDL_GetError());
+    return -1;
 }
 
 static int map_button_mode(SDL_Keycode k) {

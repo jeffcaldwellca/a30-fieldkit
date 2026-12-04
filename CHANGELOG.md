@@ -32,6 +32,8 @@ verified on a physical Miyoo A30.
 - Status bar with SSH, background-check status, Wi-Fi signal, IP, battery and
   clock.
 - Field Kit Probe app to check screen rotation and button codes.
+- Desktop build (SDL2) for macOS and Linux, with the test suite running on
+  macOS, Linux/glibc and Linux/musl in CI.
 - Device build: static ARMv7 binary plus busybox, nmap, curl, tmux, rsync,
   dropbear and sftp-server bundled with their own musl loader.
 

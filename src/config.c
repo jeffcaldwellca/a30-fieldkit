@@ -98,11 +98,16 @@ void config_defaults(fk_config *c, int is_device) {
     memset(c, 0, sizeof *c);
     c->is_device = is_device;
     c->rotation = 270;
-    copy(c->iface, sizeof c->iface, is_device ? "wlan0" : "en0");
+#ifdef __APPLE__
+    const char *desk_iface = "en0", *desk_shell = "/bin/zsh";
+#else
+    const char *desk_iface = "eth0", *desk_shell = "/bin/sh";
+#endif
+    copy(c->iface, sizeof c->iface, is_device ? "wlan0" : desk_iface);
     c->sessions_log = 1;
     c->ssh_port = 2222;
     copy(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org");
-    copy(c->shell, sizeof c->shell, is_device ? "/bin/sh" : "/bin/zsh");
+    copy(c->shell, sizeof c->shell, is_device ? "/bin/sh" : desk_shell);
     c->nquick = 5;
     for (int i = 0; i < 5; i++) copy(c->quick[i], sizeof c->quick[i], quick[i]);
     for (int i = 0; i < FK_BTN_COUNT; i++) c->keycode[i] = btn_default[i];

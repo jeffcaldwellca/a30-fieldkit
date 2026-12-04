@@ -170,21 +170,23 @@ up to `/`. Field Kit therefore copies them to `/run/fieldkit/keys` (or
 
 ## Build
 
-Requirements: macOS with Homebrew `sdl2`, plus Docker Desktop (it runs the
-ARMv7 build under emulation).
+Requirements: a C compiler, `make` and SDL2 (`brew install sdl2` on macOS,
+`libsdl2-dev` on Debian/Ubuntu, `sdl2-dev` on Alpine), plus Docker for the device
+build (it runs the ARMv7 build under emulation). The tests run on macOS and on
+Linux with glibc or musl; CI runs all three.
 
 ```sh
-make test      # unit tests (macOS)
+make test      # unit and integration tests
 make asan      # hostile terminal-input tests under AddressSanitizer
 make ubsan-arm # the same on 32-bit ARMv7 with signed-overflow trapping (Docker)
-make mac       # desktop build: ./build/fieldkit --app-dir sdcard/FieldKit
+make desktop   # desktop build (SDL2): ./build/fieldkit --app-dir sdcard/FieldKit
 make dist      # device build -> dist/App/FieldKit, dist/App/FieldKitProbe
 make check-dist  # run every bundled command once in an ARMv7 container
 make sources     # source for the bundled GPL/LGPL/NPSL packages -> dist/sources
 make release     # zip, source tarball and SHA256SUMS in dist/ (after dist and sources)
 ```
 
-The Mac build maps keys to A30 buttons: arrows are the D-pad, X=A, Z=B, S=X, A=Y,
+The desktop build maps keys to A30 buttons: arrows are the D-pad, X=A, Z=B, S=X, A=Y,
 Q=L1, W=R1, 1=L2, 2=R2, Return=Start, Right Shift=Select, Esc=Menu. Press F1 to
 switch to typing directly. Debug flags: `--presets`, `--press a,down,a`,
 `--type $'ls\r'` (a literal carriage return), and `--screenshot out.bmp --after 2000`.

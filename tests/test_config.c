@@ -76,5 +76,12 @@ TEST(config_missing_file_ok) {
     fk_config c; char err[128];
     config_defaults(&c, 0);
     T_EQ_INT(config_load(&c, "/nonexistent/fieldkit.conf", err, sizeof err), 0);
-    T_EQ_STR(c.iface, "en0");
+    fk_config d; config_defaults(&d, 0);
+    T_EQ_STR(c.iface, d.iface);
+}
+
+TEST(config_desktop_defaults_exist_here) {
+    /* The desktop build's default shell must exist on the machine it runs on. */
+    fk_config c; config_defaults(&c, 0);
+    T_EQ_INT(access(c.shell, X_OK), 0);
 }

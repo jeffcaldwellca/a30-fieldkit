@@ -1,5 +1,9 @@
 CC      ?= cc
 CFLAGS  ?= -std=c11 -Wall -Wextra -O2 -g -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
+# snprintf truncation is deliberate throughout (bounded buffers); GCC's guesses
+# about it are noise. Test helpers ignore some results on purpose.
+CFLAGS  += $(shell $(CC) -Wno-format-truncation -E -x c /dev/null >/dev/null 2>&1 && echo -Wno-format-truncation)
+TEST_CFLAGS := -Wno-unused-result
 CPPFLAGS += -Ithird_party/libvterm/include -Isrc
 BUILD   := build
 
@@ -14,17 +18,18 @@ TEST_OBJ := $(patsubst tests/%.c,$(BUILD)/tests/%.o,$(TEST_SRC))
 
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
-UNAME := $(shell uname)
-ifeq ($(UNAME),Darwin)
+# The desktop build uses SDL2 (macOS or Linux). Without SDL2 on Linux it falls
+# back to the framebuffer backend, as on the device.
+ifneq ($(SDL_LIBS),)
   PLAT_SRC := src/platform_sdl.c
-  PLAT_CFLAGS := $(SDL_CFLAGS)
+  PLAT_CFLAGS := $(SDL_CFLAGS) -DFK_DESKTOP
   PLAT_LIBS := $(SDL_LIBS)
 else
   PLAT_SRC := src/platform_fb.c
 endif
 LIBS := -lutil
 
-.PHONY: all mac test clean font asan device dist ubsan-arm check-dist sources release
+.PHONY: all mac desktop test clean font asan device dist ubsan-arm check-dist sources release
 all: mac
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
@@ -38,7 +43,7 @@ $(BUILD)/core/%.o: src/%.c $(wildcard src/*.h)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 $(BUILD)/tests/%.o: tests/%.c $(wildcard src/*.h) tests/t.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) $(CPPFLAGS) -c $< -o $@
 
 $(BUILD)/tests_bin: $(TEST_OBJ) $(CORE_OBJ) $(BUILD)/libvterm.a
 	$(CC) $(CFLAGS) -o $@ $^ $(LIBS)
@@ -51,6 +56,7 @@ $(BUILD)/fieldkit-if-present:
 	@if [ -f src/main.c ]; then $(MAKE) --no-print-directory mac; fi
 
 mac: $(BUILD)/fieldkit
+desktop: $(BUILD)/fieldkit
 $(BUILD)/fieldkit: src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(PLAT_CFLAGS) -o $@ src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a $(PLAT_LIBS) $(LIBS)
 

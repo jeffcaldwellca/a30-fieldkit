@@ -10,7 +10,7 @@ and open an issue with the results, including your spruceOS version and
 1. Open an issue first for anything larger than a small fix, so we can agree on
    the approach.
 2. Write a failing test in `tests/` first, then the fix. `make test` must pass
-   (macOS with Homebrew `sdl2`).
+   (macOS or Linux, with SDL2 installed; see the README's Build section).
 3. If you touch terminal parsing or `third_party/libvterm`, also run `make asan`
    and `make ubsan-arm`.
 4. If you touch `device/` or the bundled tools, run `make dist check-dist`.

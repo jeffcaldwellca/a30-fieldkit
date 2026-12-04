@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  macos:
     name: Tests (macOS)
     runs-on: macos-latest
     steps:
@@ -22,3 +22,32 @@ jobs:
         run: make test
       - name: Hostile terminal input under ASan/UBSan
         run: make asan
+
+  linux:
+    # The device runs Linux: this exercises the /proc process sweep, Linux pty
+    # behaviour and the sysfs/proc readers that macOS never touches.
+    name: Tests (Linux, glibc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install SDL2
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libsdl2-dev
+      - name: Unit and integration tests
+        run: make test
+      - name: Hostile terminal input under ASan/UBSan
+        run: make asan
+
+  alpine:
+    # musl, as on the device build.
+    name: Tests (Linux, musl)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit and integration tests in Alpine 3.22
+        run: |
+          docker run --rm -v "$PWD":/src -w /src alpine:3.22 sh -c \
+            'apk add -q --no-cache build-base linux-headers sdl2-dev bash && make test'

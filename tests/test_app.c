@@ -67,7 +67,11 @@ TEST(app_session_log_not_inherited_by_shell) {
         setenv("SDL_VIDEODRIVER", "dummy", 1);
         setenv("SDL_NO_SIGNAL_HANDLERS", "1", 1);
         execl("build/fieldkit", "fieldkit", "--app-dir", app, "--type",
-              "echo LEAK:$(lsof -p $$ -Fn 2>/dev/null | grep -c 'device[.]log')\r", (char *)NULL);
+              /* Count the shell's open handles on the session log: /proc on Linux, lsof
+               * elsewhere. With neither, print a value the assertion rejects. */
+              "if [ -d /proc/$$/fd ]; then n=$(ls -l /proc/$$/fd/ | grep -c 'device[.]log');"
+              " elif command -v lsof >/dev/null; then n=$(lsof -p $$ -Fn | grep -c 'device[.]log');"
+              " else n=no-tool; fi; echo LE''AK:$n\r", (char *)NULL);
         _exit(127);
     }
     usleep(2500000);

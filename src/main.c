@@ -358,8 +358,10 @@ static void usage(void) {
 int main(int argc, char **argv) {
     static app A;
     app *a = &A;
+    /* The device build is the framebuffer backend on Linux; the SDL build
+     * (FK_DESKTOP, macOS or Linux) is the desktop one. */
     int is_device =
-#ifdef __linux__
+#if defined(__linux__) && !defined(FK_DESKTOP)
         1;
 #else
         0;

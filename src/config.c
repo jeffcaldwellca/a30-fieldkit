@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static void trim(char *s) {
     char *p = s;
@@ -180,4 +183,21 @@ void fk_setup_env(const fk_config *c) {
         snprintf(v, sizeof v, "%s/share/terminfo", c->app_dir);
         setenv("TERMINFO", v, 1);
     }
+}
+
+char *read_private_file(const char *path) {
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    struct stat st;
+    char *buf = NULL;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_uid == 0 || st.st_uid == geteuid()) &&
+        !(st.st_mode & (S_IWGRP | S_IWOTH)) && st.st_size < 65536) {
+        buf = calloc(1, (size_t)st.st_size + 1);
+        if (buf && read(fd, buf, (size_t)st.st_size) < 0) { free(buf); buf = NULL; }
+    }
+    close(fd);
+    return buf;
 }

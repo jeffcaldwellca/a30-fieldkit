@@ -1,7 +1,11 @@
 #include "timesrc.h"
+#include <fcntl.h>
 #include <signal.h>
+#include <stdlib.h>
+#include "config.h"
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -10,8 +14,10 @@ static ts_kind kind = TS_SYSTEM;
 static char ntp_server[128];
 static pid_t ntp_pid;
 static int ntp_result = -1;
+static int is_dev;
 
 void timesrc_init(int is_device) {
+    is_dev = is_device;
     kind = is_device ? TS_UNSYNCED : TS_SYSTEM;
     ntp_pid = 0;
     ntp_result = -1;
@@ -70,7 +76,7 @@ int timesrc_ntp_poll(void) {
     if (waitpid(ntp_pid, &st, WNOHANG) != ntp_pid) return -1;
     ntp_pid = 0;
     ntp_result = (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : 1;
-    if (ntp_result == 0) kind = TS_NTP;
+    if (ntp_result == 0) { kind = TS_NTP; if (is_dev) timesrc_save(TIMESRC_STATE_PATH); }
     return ntp_result;
 }
 
@@ -82,6 +88,7 @@ int timesrc_set_manual(const struct tm *tm, const char *busybox) {
     struct timeval tv = {secs, 0};
     if (settimeofday(&tv, NULL)) return -1;
     kind = TS_MANUAL;
+    if (is_dev) timesrc_save(TIMESRC_STATE_PATH);
     pid_t h = fork();
     if (h == 0) { execl(busybox, "busybox", "hwclock", "-w", (char *)NULL); _exit(127); }
     if (h > 0) waitpid(h, NULL, 0);
@@ -101,4 +108,48 @@ void log_context_fill(log_context *ctx, const netinfo *ni, const char *iface) {
         snprintf(ctx->gateway, sizeof ctx->gateway, "%s", strcmp(ni->gateway, "-") ? ni->gateway : "");
         snprintf(ctx->ssid, sizeof ctx->ssid, "%s", strcmp(ni->ssid, "-") ? ni->ssid : "");
     }
+}
+
+/* The kernel's boot id ties the saved state to this boot (Linux); "-" elsewhere. */
+static void boot_id(char *out, size_t n) {
+    char *b = read_file("/proc/sys/kernel/random/boot_id", NULL);
+    snprintf(out, n, "%s", b ? b : "-");
+    out[strcspn(out, "\n")] = 0;
+    free(b);
+}
+
+int timesrc_save(const char *path) {
+    if (kind != TS_NTP && kind != TS_MANUAL) return -1;
+    char id[64], text[256];
+    boot_id(id, sizeof id);
+    snprintf(text, sizeof text, "%s\n%s\n%s\n", id, kind == TS_NTP ? "ntp" : "manual", ntp_server);
+    unlink(path);
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    ssize_t len = (ssize_t)strlen(text);
+    int ok = write(fd, text, (size_t)len) == len && fchmod(fd, 0644) == 0;
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+void timesrc_load(const char *path) {
+    char *s = read_private_file(path);
+    if (!s) return;
+    char id[64], cur[64], k[16] = "", server[128] = "";
+    if (sscanf(s, "%63[^\n]\n%15[^\n]\n%127[^\n]", id, k, server) >= 2) {
+        boot_id(cur, sizeof cur);
+        if (!strcmp(id, cur)) {
+            if (!strcmp(k, "ntp")) { kind = TS_NTP; snprintf(ntp_server, sizeof ntp_server, "%s", server); }
+            else if (!strcmp(k, "manual")) kind = TS_MANUAL;
+        }
+    }
+    free(s);
+}
+
+void timesrc_force_for_test(ts_kind k, const char *server) {
+    kind = k;
+    snprintf(ntp_server, sizeof ntp_server, "%s", server ? server : "");
 }

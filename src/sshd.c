@@ -96,20 +96,9 @@ int sshd_pick_stage_root(char *out, size_t n) {
 }
 
 pid_t sshd_read_pid_file(const char *path) {
-#ifndef O_NOFOLLOW
-#define O_NOFOLLOW 0
-#endif
-    int fd = open(path, O_RDONLY | O_NOFOLLOW);
-    if (fd < 0) return 0;
-    struct stat st;
-    char buf[32] = "";
-    pid_t pid = 0;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_uid == 0 || st.st_uid == geteuid()) &&
-        !(st.st_mode & (S_IWGRP | S_IWOTH))) {
-        ssize_t r = read(fd, buf, sizeof buf - 1);
-        if (r > 0) { buf[r] = 0; pid = (pid_t)atoi(buf); }
-    }
-    close(fd);
+    char *s = read_private_file(path);
+    pid_t pid = s ? (pid_t)atoi(s) : 0;
+    free(s);
     return pid > 1 ? pid : 0;
 }
 

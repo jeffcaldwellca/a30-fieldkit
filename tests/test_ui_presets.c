@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static char dir[256];
 static fk_config cfg;
@@ -221,4 +222,23 @@ TEST(ui_findhosts_keeps_only_in_subnet_ips) {
     T_EQ_STR(st, "192.168.1.5\n");
     free(st);
     teardown(u);
+}
+
+TEST(timesrc_state_shared_with_ssh_shells) {
+    char d[64]; strcpy(d, "/tmp/fk_ts_XXXXXX"); mkdtemp(d);
+    char p[128]; snprintf(p, sizeof p, "%s/time-source", d);
+    timesrc_init(1);
+    timesrc_force_for_test(TS_NTP, "pool.ntp.org");
+    T_EQ_INT(timesrc_save(p), 0);
+    timesrc_init(1);                       /* a fresh process (log-shell) starts unsynced */
+    timesrc_load(p);
+    char l[96]; timesrc_label(l, sizeof l);
+    T_EQ_STR(l, "ntp pool.ntp.org");
+    chmod(p, 0666);                        /* writable by others: not trusted */
+    timesrc_init(1);
+    timesrc_load(p);
+    timesrc_label(l, sizeof l);
+    T_EQ_STR(l, "unsynced \xe2\x80\x94 device clock not verified");
+    char c[128]; snprintf(c, sizeof c, "rm -rf '%s'", d); system(c);
+    timesrc_init(0);
 }

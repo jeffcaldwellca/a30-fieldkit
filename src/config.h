@@ -10,6 +10,9 @@ typedef struct { char section[64], key[64], value[512]; int line; } ini_entry;
 int ini_parse(const char *text, ini_entry **out, int *n, char *err, size_t errlen);
 int ini_bool(const char *v, int *out);
 char *read_file(const char *path, size_t *len);
+/* Like read_file, but only for a regular, non-symlink file owned by us or root that
+ * nobody else can write (state shared between our own processes). */
+char *read_private_file(const char *path);
 
 #define FK_MAX_QUICK 8
 typedef struct fk_config {

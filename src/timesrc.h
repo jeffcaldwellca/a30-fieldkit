@@ -16,6 +16,12 @@ int timesrc_ntp_start(const char *busybox, const char *server, int timeout_s);
 int timesrc_ntp_poll(void);
 int timesrc_ntp_running(void);
 int timesrc_set_manual(const struct tm *tm, const char *busybox);
+/* Shares the time source with SSH log-shells (separate processes). The file must be a
+ * regular, non-symlink file owned by us/root and not writable by others, or it's ignored. */
+int timesrc_save(const char *path);
+void timesrc_load(const char *path);
+#define TIMESRC_STATE_PATH "/tmp/fieldkit-time-source"
+void timesrc_force_for_test(ts_kind k, const char *server);
 /* Fills time, time source and, when ni is given, the network fields. */
 void log_context_fill(log_context *ctx, const netinfo *ni, const char *iface);
 #endif

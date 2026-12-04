@@ -74,16 +74,28 @@ int logshell_is_transfer(const char *cmd) {
     const char *base = strrchr(first, '/');
     base = base ? base + 1 : first;
     if (!strcmp(base, "sftp-server") || !strcmp(cmd, "internal-sftp")) return 1;
-    if (!strcmp(first, "rsync")) return strncmp(cmd + fl, " --server ", 10) == 0;
+    if (!strcmp(first, "rsync")) {
+        /* the server side of a plain rsync over ssh; no daemon mode or config file */
+        return strncmp(cmd + fl, " --server ", 10) == 0 && !strstr(cmd, "--daemon") && !strstr(cmd, "--config") &&
+               !strstr(cmd, " -M") && !strstr(cmd, "--remote-option") && !strstr(cmd, "--rsh") && !strstr(cmd, " -e");
+    }
     if (!strcmp(first, "scp")) {
-        /* server mode: -t (sink) or -f (source) among the options */
+        /* server mode only: options from {-d -f -p -r -t -v} (alone or combined) or "--",
+         * at least one of -t/-f, then paths. Anything else (-S prog, -o ...) is not. */
+        int server = 0;
         for (const char *p = cmd + fl; *p;) {
             while (*p == ' ') p++;
             size_t wl = strcspn(p, " ");
-            if (wl >= 2 && p[0] == '-' && p[1] != '-' && (memchr(p, 't', wl) || memchr(p, 'f', wl))) return 1;
-            if (wl == 0 || p[0] != '-') break;
+            if (!wl) break;
+            if (p[0] != '-') break;                       /* paths start */
+            if (wl == 2 && p[1] == '-') { p += wl; break; }
+            for (size_t i = 1; i < wl; i++) {
+                if (!strchr("dfprtv", p[i])) return 0;
+                if (p[i] == 't' || p[i] == 'f') server = 1;
+            }
             p += wl;
         }
+        return server;
     }
     return 0;
 }

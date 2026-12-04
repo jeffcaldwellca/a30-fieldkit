@@ -195,6 +195,12 @@ TEST(logshell_classifies_transfers) {
     T_EQ_INT(logshell_is_transfer("ls -l /mnt/x/bin/sftp-server"), 0);
     T_EQ_INT(logshell_is_transfer("echo scp -t x"), 0);
     T_EQ_INT(logshell_is_transfer("scp -t x\nid"), 0);
+    /* options that make scp/rsync run other programs */
+    T_EQ_INT(logshell_is_transfer("scp -S/mnt/SDCARD/evil_t.sh a host:b"), 0);
+    T_EQ_INT(logshell_is_transfer("scp -oProxyCommand=/tmp/x -t y"), 0);
+    T_EQ_INT(logshell_is_transfer("rsync --server --daemon --config=/mnt/SDCARD/r.conf ."), 0);
+    T_EQ_INT(logshell_is_transfer("rsync --server -M--x . /tmp"), 0);
+    T_EQ_INT(logshell_is_transfer("scp -p -d -t -- /tmp/x"), 1);
 }
 
 TEST(ssh_stage_refuses_symlinked_dir) {

@@ -131,7 +131,9 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
             bad = to_int(v, &iv) || (iv != 0 && iv != 90 && iv != 180 && iv != 270);
             if (!bad) c->rotation = iv;
         } else if (!strcmp(s, "network") && !strcmp(k, "interface")) {
-            bad = strlen(v) >= sizeof c->iface;
+            bad = strlen(v) >= sizeof c->iface || !*v;
+            for (const char *q = v; *q && !bad; q++)
+                if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || strchr("._-", *q))) bad = 1;
             if (!bad) copy(c->iface, sizeof c->iface, v);
         } else if (!strcmp(s, "logging") && !strcmp(k, "sessions")) {
             bad = ini_bool(v, &c->sessions_log);

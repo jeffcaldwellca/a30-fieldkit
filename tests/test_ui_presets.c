@@ -442,3 +442,53 @@ TEST(ui_log_viewer_reads_only_the_tail) {
     T_EQ_STR(uip_view_line(u, uip_view_lines(u) - 1), "line 00400000 padding-padding");
     teardown(u);
 }
+
+TEST(ui_unsafe_target_file_names_are_skipped) {
+    ui_presets *u = setup("[preset ports]\nname = Ports\ntarget = target-list\ncmd = sh -c \"wc -l {targets_file}\"\n");
+    put("targets/$(echo PWNED >&2; echo x).txt", "10.0.0.1\n");
+    put("targets/my list.txt", "10.0.0.2\n");
+    put("targets/lab-1_ok.txt", "10.0.0.3\n");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_PICK_LIST);
+    T_EQ_INT(uip_pick_count(u), 1);
+    T_EQ_STR(uip_pick_item(u, 0), "lab-1_ok.txt");
+    teardown(u);
+}
+
+TEST(ui_preset_stdin_is_not_the_terminal) {
+    ui_presets *u = setup("[preset r]\nname = Reader\ntarget = none\ncmd = read x; echo got:$x\n");
+    run_to_done(u);
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    char *log = read_file(uip_last_log(u), NULL);
+    T_CONTAINS(log, "got:\n");
+    free(log);
+    teardown(u);
+}
+
+TEST(ui_newest_logs_listed_when_many) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    for (int i = 0; i < 300; i++) {
+        char n[96]; snprintf(n, sizeof n, "logs/20261201-%06d-x.log", i);
+        put(n, "# FieldKit preset\n");
+    }
+    put("logs/sessions/20261205-000000-device.log", "# FieldKit session\n");
+    select_item(u, "View logs");
+    T_EQ_INT(uip_screen(u), UI_LOGS);
+    T_CONTAINS(uip_pick_item(u, 0), "2026-12-05");       /* newest first, sessions included */
+    T_CONTAINS(uip_pick_item(u, 1), "00:02:99");          /* 000299 = the newest preset log */
+    teardown(u);
+}
+
+TEST(ui_rerun_refuses_when_network_changed) {
+    ui_presets *u = setup("[preset fh]\nname = Find\ntarget = current-subnet\ncmd = echo {subnet}\n");
+    netinfo a = {"en0", 0x0A000005, 24, "10.0.0.1", "Client"};
+    uip_set_netinfo_for_test(u, &a);
+    run_to_done(u);
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    netinfo b = {"en0", 0xC0A80105, 24, "192.168.1.1", "Other"};
+    uip_set_netinfo_for_test(u, &b);
+    uip_button(u, FK_BTN_X);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_CONTAINS(uip_message(u), "network changed");
+    teardown(u);
+}

@@ -55,6 +55,7 @@ struct ui_presets {
 };
 
 static void view_free(ui_presets *u);
+static int safe_chars(const char *s, const char *extra);
 
 static long ms_now(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -172,6 +173,10 @@ static int env_used(const ui_presets *u, const char *kv) {
 
 static void to_confirm(ui_presets *u) {
     preset *p = &u->p[u->cur];
+    if (!safe_chars(u->cfg->app_dir, "/") || !safe_chars(u->cfg->iface, NULL)) {
+        message(u, UI_LIST, "The app folder path or interface name has characters other than letters, digits, . _ - /, so checks won't run. Rename the folder.");
+        return;
+    }
     preset_vars v = {0};
     v.iface = u->cfg->iface;
     if (p->target == PT_SUBNET) v.subnet = u->subnet;
@@ -192,7 +197,20 @@ static void to_confirm(ui_presets *u) {
 
 static int cmp_str(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 
-static int list_target_files(ui_presets *u, char names[][256], int max) {
+/* Values reach commands through the environment, but a template may still hand
+ * them to another shell (sh -c, eval, watch, ssh). Keeping every value to a plain
+ * character set means no value can ever be shell syntax or split into words. */
+static int safe_chars(const char *s, const char *extra) {
+    if (!*s) return 0;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') ||
+              *s == '.' || *s == '_' || *s == '-' || (extra && strchr(extra, *s))))
+            return 0;
+    return 1;
+}
+
+static int list_target_files(ui_presets *u, char names[][256], int max, int *skipped) {
+    if (skipped) *skipped = 0;
     char d[600];
     snprintf(d, sizeof d, "%s/targets", u->cfg->app_dir);
     DIR *dir = opendir(d);
@@ -202,6 +220,7 @@ static int list_target_files(ui_presets *u, char names[][256], int max) {
     while ((e = readdir(dir)) && n < max) {
         size_t l = strlen(e->d_name);
         if (e->d_name[0] == '.' || l < 5 || strcmp(e->d_name + l - 4, ".txt")) continue;
+        if (!safe_chars(e->d_name, NULL) || e->d_name[0] == '-') { if (skipped) (*skipped)++; continue; }
         snprintf(names[n++], 256, "%s", e->d_name);
     }
     closedir(dir);
@@ -220,7 +239,8 @@ static void add_pick(ui_presets *u, const char *label, const char *value) {
 static void start_pick_target(ui_presets *u) {
     u->npick = 0; u->pick_sel = 0; u->pick_top = 0; u->pick_note[0] = 0;
     static char files[64][256];
-    int nf = list_target_files(u, files, 64), skipped = 0;
+    int unsafe = 0;
+    int nf = list_target_files(u, files, 64, &unsafe), skipped = 0;
     for (int f = 0; f < nf; f++) {
         char path[900];
         snprintf(path, sizeof path, "%s/targets/%s", u->cfg->app_dir, files[f]);
@@ -247,7 +267,8 @@ static void start_pick_target(ui_presets *u) {
         }
         free(text);
     }
-    if (skipped) snprintf(u->pick_note, sizeof u->pick_note, "%d target file(s) skipped: invalid lines", skipped);
+    if (skipped || unsafe)
+        snprintf(u->pick_note, sizeof u->pick_note, "%d target file(s) skipped: invalid lines or name", skipped + unsafe);
     if (!u->npick) {
         message(u, UI_LIST, "No targets yet. Run \"Find hosts on this network\" or add a list in FieldKit/targets/.");
         return;
@@ -258,8 +279,10 @@ static void start_pick_target(ui_presets *u) {
 static void start_pick_list(ui_presets *u) {
     u->npick = 0; u->pick_sel = 0; u->pick_top = 0; u->pick_note[0] = 0;
     static char files[PICK_MAX][256];
-    int nf = list_target_files(u, files, PICK_MAX);
+    int unsafe = 0;
+    int nf = list_target_files(u, files, PICK_MAX, &unsafe);
     for (int i = 0; i < nf; i++) add_pick(u, files[i], files[i]);
+    if (unsafe) snprintf(u->pick_note, sizeof u->pick_note, "%d file(s) skipped: names may use only letters, digits, . _ -", unsafe);
     if (!u->npick) { message(u, UI_LIST, "No target lists. Put .txt files (one IP, range or hostname per line) in FieldKit/targets/."); return; }
     u->screen = UI_PICK_LIST;
 }
@@ -421,8 +444,10 @@ static int cmp_desc(const void *a, const void *b) {
 }
 
 static void start_logs(ui_presets *u) {
-    static char paths[PICK_MAX][256];
-    int n = 0;
+    /* Gather every log, sort newest first, then keep PICK_MAX (FAT lists oldest first). */
+    int cap = 512, n = 0;
+    char (*paths)[256] = malloc((size_t)cap * 256);
+    if (!paths) { message(u, UI_LIST, "Not enough memory to list logs."); return; }
     const char *subs[] = {"logs", "logs/sessions"};
     for (int d = 0; d < 2; d++) {
         char dir[700];
@@ -430,11 +455,19 @@ static void start_logs(ui_presets *u) {
         DIR *dp = opendir(dir);
         if (!dp) continue;
         struct dirent *e;
-        while ((e = readdir(dp)) && n < PICK_MAX)
-            if (is_log_name(e->d_name)) snprintf(paths[n++], 256, "%s/%s", dir, e->d_name);
+        while ((e = readdir(dp))) {
+            if (!is_log_name(e->d_name)) continue;
+            if (n == cap) {
+                char (*more)[256] = realloc(paths, (size_t)cap * 2 * 256);
+                if (!more) break;
+                paths = more; cap *= 2;
+            }
+            if (snprintf(paths[n], 256, "%s/%s", dir, e->d_name) < 256) n++;   /* skip truncated */
+        }
         closedir(dp);
     }
     qsort(paths, n, 256, cmp_desc);
+    if (n > PICK_MAX) n = PICK_MAX;
     u->npick = 0; u->pick_sel = 0; u->pick_top = 0; u->pick_note[0] = 0;
     for (int i = 0; i < n; i++) {
         const char *b = strrchr(paths[i], '/') + 1;
@@ -446,6 +479,7 @@ static void start_logs(ui_presets *u) {
         snprintf(u->pick_val[u->npick], 256, "%s", paths[i]);
         u->npick++;
     }
+    free(paths);
     if (!u->npick) { message(u, UI_LIST, "No logs yet."); return; }
     u->screen = UI_LOGS;
 }
@@ -519,6 +553,23 @@ static void save_found_list(ui_presets *u) {
     snprintf(m, sizeof m, "Saved %d host%s to targets/%s. Pick it in \"Common open ports\" or \"Service versions\".",
              u->found_count, u->found_count == 1 ? "" : "s", name);
     message(u, UI_LIST, m);
+}
+
+/* X on a results screen. A subnet check only re-runs on the same network: after a
+ * Wi-Fi change the old range may belong to someone else. */
+static void rerun(ui_presets *u) {
+    if (u->p[u->cur].target == PT_SUBNET) {
+        char now[64] = "", err[200];
+        refresh_net(u, 1);
+        if (scope_current_subnet(u->ni.ip, u->ni.prefix, now, sizeof now, err, sizeof err) || strcmp(now, u->subnet)) {
+            char m[300];
+            snprintf(m, sizeof m, "The network changed since this ran (was %s, now %s). Choose the check again from the list.",
+                     u->subnet, now[0] ? now : "not connected");
+            message(u, UI_LIST, m);
+            return;
+        }
+    }
+    run(u);
 }
 
 /* ---- buttons ---- */
@@ -611,7 +662,7 @@ void uip_button(ui_presets *u, fk_button b) {
         if (b == FK_BTN_B && u->screen == UI_RUNNING) { u->cancelled = 1; runner_cancel(u->r); }
         else if ((b == FK_BTN_B || b == FK_BTN_A) && u->screen == UI_DONE) u->screen = UI_LIST;
         else if (b == FK_BTN_Y && u->screen == UI_DONE && u->found_count > 0) { save_found_list(u); break; }
-        else if (b == FK_BTN_X && u->screen == UI_DONE && u->cmd[0]) { run(u); break; }   /* run again */
+        else if (b == FK_BTN_X && u->screen == UI_DONE && u->cmd[0]) { rerun(u); break; }
         else if (b == FK_BTN_UP) u->out_scroll++;
         else if (b == FK_BTN_DOWN) u->out_scroll--;
         else if (b == FK_BTN_L1) u->out_scroll += OUT_VISIBLE;

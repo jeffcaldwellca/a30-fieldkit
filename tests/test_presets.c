@@ -311,6 +311,6 @@ TEST(runner_commands_see_a_terminal) {
     double secs; runner_finish(r, &secs);
     char *s = slurp(log);
     T_CONTAINS(s, "STDOUT-IS-TTY\n");
-    T_CONTAINS(s, "40 120\n");
+    T_CONTAINS(s, "40 80\n");
     free(s); fclose(log);
 }

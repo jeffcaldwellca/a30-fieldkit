@@ -68,14 +68,22 @@ Defined in `App/FieldKit/presets.conf`, editable without rebuilding:
   refused; to scan a bigger range, put it in a target list.
 - **One target** is picked from your target lists, the router, or the hosts the
   last "Find hosts" run found on this network.
-- Every value inserted into a command is shell-quoted.
+- Every value inserted into a command is shell-quoted. Write placeholders bare,
+  not inside quotes; `"{target}"` is refused. Other braces such as
+  `awk '{print $1}'` and `${VAR}` are left alone. Long commands scroll on the
+  confirm screen.
 
 ## Logs
 
 - Presets: `App/FieldKit/logs/YYYYMMDD-HHMMSS-<preset>.log`
 - Shell sessions: `App/FieldKit/logs/sessions/...-device.log` and `...-ssh.log`
   (plain text; for full-screen programs only the final screen is kept)
-- SSH one-off commands (scp, `ssh host cmd`): `logs/sessions/ssh-commands.log`
+- One-off SSH commands (`ssh host 'cmd'`): `logs/sessions/...-ssh-cmd.log`, with
+  their output
+- File transfers (scp, sftp, rsync): only the command is written, to
+  `logs/sessions/ssh-commands.log`; the file data isn't recorded
+- Logs never overwrite each other. A second log in the same second gets `-2`, `-3`
+  and so on.
 
 Each log starts with a header like this:
 
@@ -93,7 +101,7 @@ targets: 192.168.1.0/24
 ```
 
 **Time source.** The app syncs the clock over NTP when it starts and whenever
-Wi-Fi connects. You can also set it by hand under Presets, then Set clock. If it
+Wi-Fi connects. SSH session logs record the same time source. You can also set it by hand under Presets, then Set clock. If it
 was never synced, logs say `unsynced` and the confirm screen warns you. Turn
 session logging off with `[logging] sessions = no`.
 
@@ -104,6 +112,7 @@ session logging off with `[logging] sessions = no`.
    `fieldkit --ssh-start` / `fieldkit --ssh-stop`.
 3. Connect with `ssh -p 2222 root@<device ip>`. spruceOS's own SSH stays on port 22.
 
+`scp` (including OpenSSH 9's default SFTP mode), `sftp` and `rsync` work.
 Password logins are disabled. The server stops when you leave the app, unless
 `[ssh] keep_running = yes`.
 
@@ -119,6 +128,7 @@ ARMv7 build under emulation).
 ```sh
 make test      # unit tests (macOS)
 make asan      # hostile terminal-input tests under AddressSanitizer
+make ubsan-arm # the same on 32-bit ARMv7 with signed-overflow trapping (Docker)
 make mac       # desktop build: ./build/fieldkit --app-dir sdcard/FieldKit
 make dist      # device build -> dist/App/FieldKit, dist/App/FieldKitProbe
 ```
@@ -131,7 +141,7 @@ switch to typing directly. Debug flags: `--presets`, `--press a,down,a`,
 **Layout of the device build:**
 - `fieldkit` is a static ARMv7 binary.
 - `bin/busybox` provides `sh`, `ip`, `ping`, `ntpd` and other basics.
-- nmap, curl, tmux and dropbear are Alpine binaries run through the bundled musl
+- nmap, curl, tmux, dropbear and sftp-server are Alpine binaries run through the bundled musl
   loader (`lib/ld-musl-armhf.so.1`), via wrapper scripts in `bin/`, so nothing
   depends on the A30's own libc.
 

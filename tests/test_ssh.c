@@ -1,5 +1,6 @@
 #include "t.h"
 #include "../src/sshd.h"
+#include "../src/logshell.h"
 #include "../src/transcript.h"
 #include <dirent.h>
 #include <fcntl.h>
@@ -138,11 +139,53 @@ TEST(logshell_noninteractive_logs_command) {
     int st; waitpid(pid, &st, 0);
     close(out[0]);
     T_CONTAINS(buf, "hi_2");
-    char *log = find_log(app, "ssh-commands.log");
+    char *log = find_log(app, "-ssh-cmd.log");
     T_ASSERT(log != NULL);
-    T_CONTAINS(log, " ssh 10.1.1.1 command: echo hi_$((1+1)) (non-interactive, output not recorded)\n");
+    T_CONTAINS(log, "session: ssh-command\n");
+    T_CONTAINS(log, "client: 10.1.1.1\n");
+    T_CONTAINS(log, "command: echo hi_$((1+1))\n");
+    T_CONTAINS(log, "---\nhi_2\n--- exit 0 (");
     free(log);
     rmrf(app);
+}
+
+TEST(logshell_transfer_commands_pass_through_unrecorded) {
+    char app[64];
+    mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    int out[2];
+    pipe(out);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int nul = open("/dev/null", 0); dup2(nul, 0);
+        dup2(out[1], 1); close(out[0]);
+        setenv("SSH_CLIENT", "10.1.1.1 5000 2222", 1);
+        setenv("SSH_ORIGINAL_COMMAND", "scp -h 2>/dev/null; echo XFER_OK", 1);
+        execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
+        _exit(127);
+    }
+    close(out[1]);
+    char buf[256] = "";
+    ssize_t n = read(out[0], buf, sizeof buf - 1);
+    if (n > 0) buf[n] = 0;
+    int st; waitpid(pid, &st, 0);
+    close(out[0]);
+    T_CONTAINS(buf, "XFER_OK");
+    char *log = find_log(app, "ssh-commands.log");
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, "command: scp -h 2>/dev/null; echo XFER_OK (file transfer, data not recorded)\n");
+    free(log);
+    T_ASSERT(find_log(app, "-ssh-cmd.log") == NULL);
+    rmrf(app);
+}
+
+TEST(logshell_classifies_transfers) {
+    T_EQ_INT(logshell_is_transfer("scp -t /tmp/x"), 1);
+    T_EQ_INT(logshell_is_transfer("rsync --server -vlogDtpre.iLsfxC . /tmp"), 1);
+    T_EQ_INT(logshell_is_transfer("/usr/libexec/sftp-server"), 1);
+    T_EQ_INT(logshell_is_transfer("internal-sftp"), 1);
+    T_EQ_INT(logshell_is_transfer("echo scp"), 0);
+    T_EQ_INT(logshell_is_transfer("nmap -sn 10.0.0.0/24"), 0);
 }
 
 TEST(ssh_stage_refuses_symlinked_dir) {

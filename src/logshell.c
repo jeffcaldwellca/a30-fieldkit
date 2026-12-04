@@ -60,6 +60,111 @@ static long ms_now(void) {
     return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+int logshell_is_transfer(const char *cmd) {
+    while (*cmd == ' ') cmd++;
+    if (!strncmp(cmd, "scp ", 4) || !strncmp(cmd, "rsync ", 6) || !strcmp(cmd, "internal-sftp")) return 1;
+    const char *sp = strstr(cmd, "sftp-server");
+    return sp && (sp[11] == 0 || sp[11] == ' ');
+}
+
+static void iso_now(char *out, size_t n) {
+    time_t t = time(NULL);
+    struct tm tm; localtime_r(&t, &tm);
+    strftime(out, n, "%Y-%m-%dT%H:%M:%S%z", &tm);
+}
+
+/* scp/rsync/sftp: record the command only and hand the session to the tool. */
+static int run_transfer(const fk_config *cfg, const char *cmd, const char *dir, const char *ip) {
+    char path[800], iso[40];
+    snprintf(path, sizeof path, "%s/ssh-commands.log", dir);
+    int afd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    FILE *f = afd >= 0 ? fdopen(afd, "a") : NULL;
+    if (f) {
+        iso_now(iso, sizeof iso);
+        fprintf(f, "%s ssh %s command: %s (file transfer, data not recorded)\n", iso, ip, cmd);
+        fclose(f);
+    }
+    if (strstr(cmd, "sftp-server") || !strcmp(cmd, "internal-sftp")) {
+        /* dropbear asks for its compiled-in sftp-server path; use the bundled one */
+        char sftp[700];
+        snprintf(sftp, sizeof sftp, "%s/bin/sftp-server", cfg->app_dir);
+        execl(sftp, "sftp-server", (char *)NULL);
+        perror("fieldkit: sftp-server");
+        return 127;
+    }
+    execl(cfg->shell, "sh", "-c", cmd, (char *)NULL);
+    perror("fieldkit: exec");
+    return 127;
+}
+
+/* `ssh host 'cmd'`: run it with stdout/stderr relayed to the client and recorded. */
+static int run_recorded_command(const fk_config *cfg, const char *cmd, const char *dir, const char *ip) {
+    FILE *log = NULL;
+    if (cfg->sessions_log) {
+        char path[800];
+        log = log_create(path, sizeof path, dir, time(NULL), "ssh-cmd");
+        if (log) {
+            netinfo ni;
+            netinfo_read(cfg->iface, &ni);
+            log_context ctx;
+            log_context_fill(&ctx, &ni, cfg->iface);
+            const char *kv[] = {"session", "ssh-command", "client", ip, "command", cmd};
+            log_header(log, "session", &ctx, kv, 3);
+        }
+    }
+    int po[2], pe[2];
+    if (pipe(po) || pipe(pe)) { perror("fieldkit: pipe"); return 1; }
+    pid_t pid = fork();
+    if (pid < 0) { perror("fieldkit: fork"); return 1; }
+    if (pid == 0) {
+        setpgid(0, 0);
+        signal(SIGPIPE, SIG_DFL);
+        dup2(po[1], 1); dup2(pe[1], 2);
+        close(po[0]); close(po[1]); close(pe[0]); close(pe[1]);
+        execl(cfg->shell, "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    close(po[1]); close(pe[1]);
+    catch_signal(SIGHUP, on_gone);
+    catch_signal(SIGTERM, on_gone);
+    catch_signal(SIGPIPE, on_gone);
+    long start = ms_now();
+    int open_o = 1, open_e = 1, disconnected = 0;
+    char buf[8192];
+    while (open_o || open_e) {
+        if (gone) { disconnected = 1; break; }
+        struct pollfd p[2] = {{open_o ? po[0] : -1, POLLIN, 0}, {open_e ? pe[0] : -1, POLLIN, 0}};
+        if (poll(p, 2, 500) < 0 && errno != EINTR) break;
+        for (int i = 0; i < 2; i++) {
+            if (!(p[i].revents & (POLLIN | POLLHUP))) continue;
+            ssize_t n = read(i ? pe[0] : po[0], buf, sizeof buf);
+            if (n <= 0) { if (i) open_e = 0; else open_o = 0; continue; }
+            if (log) fwrite(buf, 1, (size_t)n, log);
+            if (write_all(i ? 2 : 1, buf, (size_t)n)) disconnected = 1;
+        }
+        if (disconnected) break;
+    }
+    int status = 0;
+    if (disconnected) {
+        kill(-pid, SIGHUP);
+        long end = ms_now() + 1000;
+        while (ms_now() < end && !child_exited(pid)) usleep(20000);
+        kill(-pid, SIGKILL);
+    }
+    waitpid(pid, &status, 0);
+    close(po[0]); close(pe[0]);
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (log) {
+        char st[32];
+        if (disconnected) snprintf(st, sizeof st, "disconnected");
+        else snprintf(st, sizeof st, "exit %d", code);
+        log_footer(log, st, (ms_now() - start) / 1000.0);
+        fclose(log);
+    }
+    return code;
+}
+
 int logshell_main(const fk_config *cfg) {
     const char *cmd = getenv("SSH_ORIGINAL_COMMAND");
     char dir[700], ip[64];
@@ -69,22 +174,8 @@ int logshell_main(const fk_config *cfg) {
     if (cfg->is_device) timesrc_load(TIMESRC_STATE_PATH);   /* the app's NTP/manual sync */
 
     if (cmd && *cmd && !isatty(0)) {
-        /* scp/sftp/one-off commands: record the command, pass the bytes through untouched. */
-        char path[800];
-        snprintf(path, sizeof path, "%s/ssh-commands.log", dir);
-        int afd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-        FILE *f = afd >= 0 ? fdopen(afd, "a") : NULL;
-        if (f) {
-            time_t t = time(NULL);
-            struct tm tm; localtime_r(&t, &tm);
-            char iso[40];
-            strftime(iso, sizeof iso, "%Y-%m-%dT%H:%M:%S%z", &tm);
-            fprintf(f, "%s ssh %s command: %s (non-interactive, output not recorded)\n", iso, ip, cmd);
-            fclose(f);
-        }
-        execl(cfg->shell, "sh", "-c", cmd, (char *)NULL);
-        perror("fieldkit: exec");
-        return 127;
+        if (logshell_is_transfer(cmd)) return run_transfer(cfg, cmd, dir, ip);
+        return run_recorded_command(cfg, cmd, dir, ip);
     }
 
     struct winsize ws = {24, 80, 0, 0};

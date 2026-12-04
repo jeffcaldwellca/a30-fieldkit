@@ -27,7 +27,7 @@ WRAP
 done
 
 echo "== bundled tools"
-for t in nmap dropbear dropbearkey dbclient scp curl tmux; do
+for t in nmap dropbear dropbearkey dbclient scp curl tmux /usr/lib/ssh/sftp-server; do
     sh device/bundle-tool.sh "$t" "$OUT"
 done
 cp -R /usr/share/nmap "$OUT/share/nmap"

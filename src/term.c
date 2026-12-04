@@ -30,6 +30,8 @@ struct term {
     sb_cell *sb;          /* ring: SB_MAX lines x sb_cols */
     int sb_cols, sb_head, sb_count;
     int scroll;           /* lines scrolled back from the live screen */
+    char *outq;           /* input the shell hasn't read yet (pty buffer full) */
+    size_t outq_len, outq_cap;
 };
 
 static uint32_t to_rgb(VTermScreen *scr, VTermColor col, int is_fg) {
@@ -56,13 +58,37 @@ static void on_push(void *user, int cols, const VTermScreenCell *cells) {
     }
 }
 
+#define OUTQ_MAX (256 * 1024)
+
+/* Writes queued input to the pty without blocking; keeps what doesn't fit. */
+static void flush_outq(term *t) {
+    size_t off = 0;
+    while (off < t->outq_len) {
+        ssize_t w = write(t->fd, t->outq + off, t->outq_len - off);
+        if (w > 0) { off += (size_t)w; continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && errno != EAGAIN) off = t->outq_len;   /* pty gone: drop it */
+        break;
+    }
+    memmove(t->outq, t->outq + off, t->outq_len - off);
+    t->outq_len -= off;
+}
+
 static void on_output(const char *s, size_t len, void *user) {
     term *t = user;
-    while (len) {
-        ssize_t w = write(t->fd, s, len);
-        if (w < 0) { if (errno == EINTR || errno == EAGAIN) continue; return; }
-        s += w; len -= (size_t)w;
+    if (t->fd < 0) return;
+    /* Queue instead of spinning when the program isn't reading its input. */
+    if (t->outq_len + len > OUTQ_MAX) len = OUTQ_MAX > t->outq_len ? OUTQ_MAX - t->outq_len : 0;
+    if (!len) return;
+    if (t->outq_len + len > t->outq_cap) {
+        size_t cap = (t->outq_len + len) * 2;
+        char *q = realloc(t->outq, cap);
+        if (!q) return;
+        t->outq = q; t->outq_cap = cap;
     }
+    memcpy(t->outq + t->outq_len, s, len);
+    t->outq_len += len;
+    flush_outq(t);
 }
 
 term *term_open(const char *shell, int rows, int cols, FILE *transcript, char *const envp_extra[]) {
@@ -100,6 +126,7 @@ int term_rows(term *t) { return t->rows; }
 
 int term_pump(term *t) {
     if (t->exited) return -1;
+    if (t->outq_len) flush_outq(t);
     char buf[16384];
     int total = 0;
     long start = ms_now();
@@ -253,6 +280,7 @@ int term_close(term *t) {
     waitpid(t->pid, &t->status, 0);
     vts_finish(t->vs);
     vts_free(t->vs);
+    free(t->outq);
     int code = WIFEXITED(t->status) ? WEXITSTATUS(t->status) : 128 + WTERMSIG(t->status);
     free(t->sb);
     free(t);

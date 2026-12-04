@@ -150,3 +150,18 @@ TEST(term_stray_altscreen_does_not_stop_logging) {
     T_CONTAINS(s, "LN3\n");
     free(s); fclose(f);
 }
+
+TEST(term_send_does_not_spin_when_child_not_reading) {
+    term *t = term_open("/bin/sh", 10, 60, NULL, NULL);
+    send_str(t, "stty raw -echo; sleep 3; stty sane\r");
+    long end = now_ms() + 600;
+    while (now_ms() < end) { term_pump(t); usleep(10000); }
+    char *big = malloc(200001);
+    memset(big, 'q', 200000); big[200000] = 0;
+    long t0 = now_ms();
+    send_str(t, big);
+    long took = now_ms() - t0;
+    free(big);
+    term_close(t);
+    T_ASSERT(took < 300);
+}

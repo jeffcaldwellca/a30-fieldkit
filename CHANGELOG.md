@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-04
+
+First public release. Tested on macOS and in ARMv7 Linux containers; not yet
+verified on a physical Miyoo A30.
+
+### Added
+- Terminal mode: a full shell on libvterm with colours, scrollback and the
+  alternate screen, plus an on-screen keyboard (abc, ABC and keys layers, Ctrl
+  and Esc, quick-string row) driven by the A30's buttons.
+- Presets mode: eight one-button network checks (network info, nearby Wi-Fi,
+  find hosts, common ports, service versions, reachability, DNS, HTTP headers),
+  defined in `presets.conf`. Each shows the exact command and its values before
+  running.
+- Scope limits: "current subnet" is refused above /22, target lists are
+  validated line by line, and values reach commands only as environment
+  variables drawn from a safe character set.
+- Find hosts results can be saved as a target list and reused for single-target
+  checks.
+- Key-only SSH (dropbear, port 2222) with scp, sftp and rsync support.
+- Logging of every preset run and every shell session, on the device and over
+  SSH, with the time source and network details in each header. On-device log
+  viewer.
+- Clock sync over NTP on start and on Wi-Fi connect, plus manual clock setting.
+- Status bar with SSH, background-check status, Wi-Fi signal, IP, battery and
+  clock.
+- Field Kit Probe app to check screen rotation and button codes.
+- Device build: static ARMv7 binary plus busybox, nmap, curl, tmux, rsync,
+  dropbear and sftp-server bundled with their own musl loader.
+
+### Security
+- Four memory-safety fixes to the vendored libvterm 0.3.3 (CSI argument
+  overflow, negative C1 width, REP loop, UTF-8 off-by-one), each covered by a
+  hostile-input test under ASan and ARMv7 UBSan.
+
+[Unreleased]: ../../compare/v0.1.0...HEAD
+[0.1.0]: ../../releases/tag/v0.1.0

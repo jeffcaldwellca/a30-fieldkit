@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work on the device or in the build
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Field Kit version
+      description: Output of `fieldkit --version`, or the release you installed
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Device and firmware
+      placeholder: Miyoo A30, spruceOS 4.x
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: probe.log for button/rotation problems, or the relevant part of a preset log. Remove anything you don't want public (IPs, SSIDs, hostnames).
+      render: text

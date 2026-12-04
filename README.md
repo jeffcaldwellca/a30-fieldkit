@@ -1,7 +1,14 @@
 # A30 Field Kit
 
-A pocket terminal and network checker for the Miyoo A30 running spruceOS, for
-**authorised** security work. One app, two modes:
+A pocket terminal and network checker for the **Miyoo A30** handheld running
+[spruceOS](https://github.com/spruceUI/spruceOS), for **authorised** security work.
+
+<p align="center">
+  <img src="docs/images/term.png" width="400" alt="Terminal mode with the on-screen keyboard">
+  <img src="docs/images/presets.png" width="400" alt="Presets mode listing the network checks">
+</p>
+
+One app, two modes:
 
 - **Terminal**: a full shell (colours, `vi`, `less`, `top`, `tmux`) with an
   on-screen keyboard driven by the A30's buttons, plus key-only SSH from a laptop
@@ -11,20 +18,38 @@ A pocket terminal and network checker for the Miyoo A30 running spruceOS, for
   before running.
 
 Every preset run and every shell session (on the device and over SSH) is logged
-to the SD card with the time, the time source, and network details.
+to the SD card with the time, where the time came from, and network details,
+ready to drop into a report.
 
-It doesn't do over-the-air Wi-Fi attacks, and the A30 has no hardware for them.
+It doesn't do over-the-air Wi-Fi attacks, and the A30 has no hardware for them
+(2.4 GHz Wi-Fi only; no Bluetooth, NFC, RFID, IR or sub-GHz radio).
 
-## Install on the A30
+> **Status: v0.1.0, early release.** Everything is tested on macOS and in ARMv7
+> Linux containers, but it hasn't yet been checked on a physical A30. See the
+> [on-device checklist](#on-device-checklist), and please
+> [open an issue](../../issues/new/choose) with what you find.
 
-1. Build (see below) or use an existing `dist/`.
-2. Copy `dist/App/FieldKit` and `dist/App/FieldKitProbe` into the SD card's
+## Responsible use
+
+Only scan or connect to networks and hosts you own or have written permission to
+test. Network scanning without authorisation is illegal in many places. Field Kit
+keeps scans small by default (no larger than a /22 unless you write the range into
+a target list) and records everything it runs, but you're responsible for how you
+use it.
+
+## Install
+
+1. Download `fieldkit-<version>-miyoo-a30.zip` from
+   [Releases](../../releases) and check it against `SHA256SUMS`. Or build it
+   yourself (see [Build](#build)).
+2. Unzip it and copy `App/FieldKit` and `App/FieldKitProbe` into the SD card's
    `App/` folder.
 3. First run: open **Field Kit Probe** from Apps. The arrow should point up and
    it logs every button press for 20 seconds to `App/FieldKit/probe.log`. If the
    screen is rotated wrongly, or a button does nothing, adjust `[display] rotation`
    or `[buttons]` in `App/FieldKit/fieldkit.conf` using the codes in `probe.log`.
-4. Open **Field Kit**.
+4. Open **Field Kit**. Press **Menu** to switch between Terminal and Presets, and
+   hold it to exit.
 
 ## Controls
 
@@ -53,6 +78,11 @@ or finished in the background, LOG, Wi-Fi signal and IP, battery (blue when
 charging, orange or red when low), and the clock (`!` if never synced).
 
 ## Presets
+
+<p align="center">
+  <img src="docs/images/confirm.png" width="400" alt="Confirm screen showing the command and the values it receives">
+  <img src="docs/images/help.png" width="400" alt="Help and controls screen">
+</p>
 
 Defined in `App/FieldKit/presets.conf`, editable without rebuilding:
 
@@ -150,12 +180,14 @@ make ubsan-arm # the same on 32-bit ARMv7 with signed-overflow trapping (Docker)
 make mac       # desktop build: ./build/fieldkit --app-dir sdcard/FieldKit
 make dist      # device build -> dist/App/FieldKit, dist/App/FieldKitProbe
 make check-dist  # run every bundled command once in an ARMv7 container
+make sources     # source for the bundled GPL/LGPL/NPSL packages -> dist/sources
+make release     # zip, source tarball and SHA256SUMS in dist/ (after dist and sources)
 ```
 
 The Mac build maps keys to A30 buttons: arrows are the D-pad, X=A, Z=B, S=X, A=Y,
 Q=L1, W=R1, 1=L2, 2=R2, Return=Start, Right Shift=Select, Esc=Menu. Press F1 to
 switch to typing directly. Debug flags: `--presets`, `--press a,down,a`,
-`--type 'ls\r'`, and `--screenshot out.bmp --after 2000`.
+`--type $'ls\r'` (a literal carriage return), and `--screenshot out.bmp --after 2000`.
 
 **Layout of the device build:**
 - `fieldkit` is a static ARMv7 binary.
@@ -189,3 +221,28 @@ check on the A30 itself:
       transcript is saved.
 - [ ] After exit, no `nmap` or `dropbear` is still running (`ps` over spruceOS's
       SSH), unless `keep_running = yes`.
+
+## Project layout
+
+| Path | What's there |
+|---|---|
+| `src/` | the app (C11): terminal, keyboard, presets UI, SSH log-shell, framebuffer and SDL backends |
+| `tests/` | unit and integration tests (`make test`) |
+| `third_party/` | vendored libvterm 0.3.3 (patched) and the Spleen font |
+| `device/` | ARMv7 Docker build, tool bundling, licence notices, `check-dist` |
+| `sdcard/` | the app folders as they appear on the SD card (configs, presets, launchers) |
+| `docs/` | [design notes](docs/DESIGN.md), [release steps](docs/RELEASING.md), screenshots |
+
+## Contributing and security
+
+Bug reports from real hardware are the most useful thing right now: see
+[CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability in Field Kit
+itself, see [SECURITY.md](SECURITY.md).
+
+## Licence
+
+Field Kit is MIT-licensed ([LICENSE](LICENSE)). The device build bundles
+third-party programs under their own licences (busybox and rsync under the GPL,
+nmap under the NPSL, and others): `App/FieldKit/THIRD_PARTY.txt` in every build
+lists each package, version and licence, and each release includes the
+corresponding source. Miyoo and spruceOS are not affiliated with this project.

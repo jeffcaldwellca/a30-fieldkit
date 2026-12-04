@@ -1,7 +1,7 @@
 # A30 Field Kit - Design
 
 Date: 2026-12-03
-Status: awaiting approval (builder check done)
+Status: implemented in v0.1.0 (the README is the up-to-date reference)
 
 ## Intent and why
 

@@ -1,0 +1,35 @@
+name: Hardware test report
+description: Results from the on-device checklist on a real A30
+labels: [hardware]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Field Kit version
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: spruceOS version
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: What worked
+      options:
+        - label: Field Kit Probe shows the arrow pointing up and logs every button
+        - label: Field Kit opens, and holding Menu returns to spruceOS cleanly
+        - label: Terminal typing, hide/show keyboard, vi/less/top, scrollback
+        - label: Session log written with header and footer
+        - label: NTP sync after Wi-Fi connects, and Set clock
+        - label: Every preset runs; Find hosts saves hosts
+        - label: Bad target list and over-/22 subnet are refused
+        - label: SSH key login on 2222 works, password refused, transcript saved
+        - label: No nmap or dropbear left running after exit
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that didn't work, with probe.log if relevant

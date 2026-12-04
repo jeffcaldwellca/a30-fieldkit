@@ -450,31 +450,52 @@ static void start_logs(ui_presets *u) {
     u->screen = UI_LOGS;
 }
 
+#define VIEW_MAX_LINES 100000
+
+/* Loads at most the last VIEW_MAX_BYTES of the file (only those bytes are read) and
+ * the last VIEW_MAX_LINES lines, each stored at its real length. */
 static void open_log(ui_presets *u, const char *path) {
     view_free(u);
-    size_t len = 0;
-    char *text = read_file(path, &len);
-    if (!text) { message(u, UI_LOGS, "Can't read that log."); return; }
+    FILE *f = fopen(path, "rb");
+    if (!f) { message(u, UI_LOGS, "Can't read that log."); return; }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    long from = size > VIEW_MAX_BYTES ? size - VIEW_MAX_BYTES : 0;
+    fseek(f, from, SEEK_SET);
+    size_t len = (size_t)(size - from);
+    char *text = malloc(len + 1);
+    if (!text) { fclose(f); message(u, UI_LOGS, "Not enough memory to open that log."); return; }
+    len = fread(text, 1, len, f);
+    fclose(f);
+    text[len] = 0;
     char *start = text;
-    if (len > VIEW_MAX_BYTES) { start = text + len - VIEW_MAX_BYTES; start = strchr(start, '\n') ? strchr(start, '\n') + 1 : start; }
-    int cap = 1024;
-    u->vlines = malloc(sizeof *u->vlines * cap);
-    for (char *p = start; p && *p;) {
+    if (from > 0) { char *nl = strchr(start, '\n'); start = nl ? nl + 1 : start; }   /* partial first line */
+    int total = 0;
+    for (char *p = start; *p; p++) if (*p == '\n') total++;
+    if (len && text[len - 1] != '\n') total++;
+    int skip = total > VIEW_MAX_LINES ? total - VIEW_MAX_LINES : 0;
+    int cap = total - skip > 0 ? total - skip : 1;
+    u->vlines = malloc(sizeof *u->vlines * (size_t)cap);
+    if (!u->vlines) { free(text); message(u, UI_LOGS, "Not enough memory to open that log."); return; }
+    int idx = 0;
+    for (char *p = start; p && *p && u->nvlines < cap; idx++) {
         char *nl = strchr(p, '\n');
         size_t l = nl ? (size_t)(nl - p) : strlen(p);
-        char raw[1024];
-        if (l >= sizeof raw) l = sizeof raw - 1;
-        memcpy(raw, p, l); raw[l] = 0;
-        for (char *q = raw; *q; q++) if ((unsigned char)*q < 0x20 && *q != '\t') *q = ' ';
-        char *line = malloc(1200);
-        expand_tabs(raw, line, 1200);
-        if (u->nvlines == cap) { cap *= 2; u->vlines = realloc(u->vlines, sizeof *u->vlines * cap); }
-        u->vlines[u->nvlines++] = line;
+        if (idx >= skip) {
+            char raw[1024], line[1200];
+            if (l >= sizeof raw) l = sizeof raw - 1;
+            memcpy(raw, p, l); raw[l] = 0;
+            for (char *q = raw; *q; q++) if ((unsigned char)*q < 0x20 && *q != '\t') *q = ' ';
+            expand_tabs(raw, line, sizeof line);
+            char *dup = strdup(line);
+            if (!dup) break;
+            u->vlines[u->nvlines++] = dup;
+        }
         p = nl ? nl + 1 : NULL;
     }
     free(text);
     const char *b = strrchr(path, '/');
-    snprintf(u->vtitle, sizeof u->vtitle, "%s%s", b ? b + 1 : path, len > VIEW_MAX_BYTES ? " (last 4 MB)" : "");
+    snprintf(u->vtitle, sizeof u->vtitle, "%s%s", b ? b + 1 : path, (from > 0 || skip) ? " (end of log)" : "");
     u->screen = UI_LOG_VIEW;
 }
 

@@ -412,3 +412,33 @@ TEST(ui_background_status_for_status_bar) {
     T_EQ_INT(uip_status(u), UIP_DONE_FAIL);
     teardown(u);
 }
+
+static void put_big(const char *rel, int lines, const char *fmt) {
+    char p[512]; snprintf(p, sizeof p, "%s/%s", dir, rel);
+    char d[512]; snprintf(d, sizeof d, "%s", p); *strrchr(d, '/') = 0; mkdirs(d);
+    FILE *f = fopen(p, "w");
+    for (int i = 1; i <= lines; i++) fprintf(f, fmt, i);
+    fclose(f);
+}
+
+TEST(ui_log_viewer_caps_line_count) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    put_big("logs/20261203-120000-many.log", 300000, "%d\n");
+    select_item(u, "View logs");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_LOG_VIEW);
+    T_ASSERT(uip_view_lines(u) <= 100000);
+    T_EQ_STR(uip_view_line(u, uip_view_lines(u) - 1), "300000");   /* the end is kept */
+    teardown(u);
+}
+
+TEST(ui_log_viewer_reads_only_the_tail) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    put_big("logs/20261203-120000-big.log", 400000, "line %08d padding-padding\n");   /* ~10.8 MB */
+    select_item(u, "View logs");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_LOG_VIEW);
+    T_ASSERT(strcmp(uip_view_line(u, 0), "line 00000001 padding-padding") != 0);
+    T_EQ_STR(uip_view_line(u, uip_view_lines(u) - 1), "line 00400000 padding-padding");
+    teardown(u);
+}

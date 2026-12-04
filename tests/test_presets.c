@@ -185,3 +185,25 @@ TEST(runner_child_gets_default_sigpipe) {
     T_CONTAINS(s, "S:141");
     free(s); fclose(log);
 }
+
+TEST(runner_crlf_split_across_reads) {
+    FILE *log = tmpfile();
+    runner *r = runner_start("printf 'HEADER-A\\r'; sleep 0.3; printf '\\nHEADER-B\\r\\n'", "/bin/sh", log);
+    long end = now_ms() + 3000;
+    while (!runner_pump(r, NULL, NULL) && now_ms() < end) usleep(20000);
+    double secs; runner_finish(r, &secs);
+    char *s = slurp(log);
+    T_CONTAINS(s, "HEADER-A\n");
+    T_CONTAINS(s, "HEADER-B\n");
+    free(s); fclose(log);
+}
+
+TEST(runner_unterminated_osc_does_not_swallow_output) {
+    FILE *log = tmpfile();
+    runner *r = runner_start("printf 'X-Title: \\033]0;evil\\n'; echo AFTER-OSC", "/bin/sh", log);
+    run_to_end(r, 3000);
+    double secs; runner_finish(r, &secs);
+    char *s = slurp(log);
+    T_CONTAINS(s, "AFTER-OSC\n");
+    free(s); fclose(log);
+}

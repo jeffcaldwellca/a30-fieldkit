@@ -99,6 +99,8 @@ struct runner {
     char line[4096];
     size_t len;
     enum { S_TEXT, S_ESC, S_CSI, S_OSC, S_OSC_ESC } st;
+    int pending_cr;        /* saw \r; a following \n (even in the next read) makes it a newline */
+    int osc_len;
 };
 
 runner *runner_start(const char *cmd, const char *shell, FILE *log) {
@@ -141,27 +143,30 @@ static void feed(runner *r, const char *b, size_t n, runner_line_fn cb, void *us
         switch (r->st) {
         case S_ESC:
             r->st = c == '[' ? S_CSI : c == ']' ? S_OSC : S_TEXT;
+            r->osc_len = 0;
             continue;
         case S_CSI:
             if (c >= 0x40 && c <= 0x7E) r->st = S_TEXT;
             continue;
         case S_OSC:
-            if (c == 7) r->st = S_TEXT; else if (c == 0x1B) r->st = S_OSC_ESC;
-            continue;
         case S_OSC_ESC:
-            r->st = S_TEXT;
+            /* OSC ends with BEL or ESC \. A newline or 256 bytes also end it, so an
+             * unterminated title sequence can't swallow the rest of the output. */
+            if (c == 7 || (r->st == S_OSC_ESC && c == '\\')) { r->st = S_TEXT; continue; }
+            if (c == '\n' || ++r->osc_len > 256) { r->st = S_TEXT; if (c != '\n') continue; break; }
+            r->st = c == 0x1B ? S_OSC_ESC : S_OSC;
             continue;
         case S_TEXT:
             break;
         }
+        if (r->pending_cr) {
+            /* \r\n is a newline; a bare \r starts the line over (progress output) */
+            r->pending_cr = 0;
+            if (c != '\n') r->len = 0;
+        }
         if (c == 0x1B) { r->st = S_ESC; continue; }
         if (c == '\n') { emit(r, cb, user); continue; }
-        if (c == '\r') {
-            /* \r\n is a newline; a bare \r starts the line over (progress output) */
-            if (i + 1 < n && b[i + 1] == '\n') continue;
-            r->len = 0;
-            continue;
-        }
+        if (c == '\r') { r->pending_cr = 1; continue; }
         if (c < 0x20 && c != '\t') continue;
         if (r->len < sizeof r->line - 1) r->line[r->len++] = (char)c;
     }

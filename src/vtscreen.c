@@ -8,6 +8,7 @@ struct vtscreen {
     FILE *out;
     int rows, cols;
     int alt;
+    int cursor_hidden;
     char *snap;            /* last text snapshot of the alternate screen */
     size_t snap_cap;
     vts_pushline_fn push_cb;
@@ -73,21 +74,26 @@ const char *vts_row_text(vtscreen *v, int row, char *buf, size_t n) {
     return buf;
 }
 
-/* Screen text with trailing blank lines trimmed. */
+/* Screen text with trailing blank lines trimmed. Grows *out as needed. */
 static void screen_text(vtscreen *v, char **out, size_t *cap) {
-    size_t need = (size_t)v->rows * (v->cols * 4 + 2) + 1;
-    if (*cap < need) { *out = realloc(*out, need); *cap = need; }
     size_t len = 0, last_nonblank = 0;
     for (int r = 0; r < v->rows; r++) {
         char line[2048];
         vts_row_text(v, r, line, sizeof line);
         size_t l = strlen(line);
+        if (len + l + 2 > *cap) {
+            size_t ncap = (len + l + 2) * 2;
+            char *p = realloc(*out, ncap);
+            if (!p) break;
+            *out = p; *cap = ncap;
+        }
         memcpy(*out + len, line, l);
         len += l;
         (*out)[len++] = '\n';
         if (l) last_nonblank = len;
     }
-    (*out)[last_nonblank] = 0;
+    if (!*out) { *out = malloc(1); *cap = *out ? 1 : 0; }
+    if (*out) (*out)[last_nonblank] = 0;
 }
 
 static void write_snapshot(vtscreen *v) {
@@ -100,6 +106,7 @@ static void write_snapshot(vtscreen *v) {
 
 static int on_settermprop(VTermProp prop, VTermValue *val, void *user) {
     vtscreen *v = user;
+    if (prop == VTERM_PROP_CURSORVISIBLE) v->cursor_hidden = !val->boolean;
     if (prop == VTERM_PROP_ALTSCREEN) {
         if (val->boolean) {
             v->alt = 1;
@@ -168,6 +175,7 @@ void vts_resize(vtscreen *v, int rows, int cols) {
 VTerm *vts_vterm(vtscreen *v) { return v->vt; }
 VTermScreen *vts_screen(vtscreen *v) { return v->scr; }
 int vts_altscreen(vtscreen *v) { return v->alt; }
+int vts_cursor_visible(vtscreen *v) { return !v->cursor_hidden; }
 
 void vts_set_pushline_cb(vtscreen *v, vts_pushline_fn fn, void *user) {
     v->push_cb = fn; v->push_user = user;

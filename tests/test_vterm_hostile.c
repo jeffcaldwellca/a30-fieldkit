@@ -64,3 +64,19 @@ TEST(vterm_truncated_utf8_at_buffer_end) {
     }
     T_ASSERT(1);
 }
+
+#include "../src/vtscreen.h"
+TEST(vts_finish_with_combining_flood) {
+    /* Every cell holds a base char plus 5 three-byte combining marks (U+20D0). */
+    vtscreen *v = vts_new(4, 20, tmpfile());
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 19; c++) {
+            vts_feed(v, "a", 1);
+            for (int k = 0; k < 5; k++) vts_feed(v, "\xe2\x83\x90", 3);
+        }
+        if (r < 3) vts_feed(v, "\r\n", 2);
+    }
+    vts_finish(v);
+    vts_free(v);
+    T_ASSERT(1);
+}

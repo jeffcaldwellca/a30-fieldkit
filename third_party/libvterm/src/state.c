@@ -186,18 +186,21 @@ static void grow_combine_buffer(VTermState *state)
 
 static void set_col_tabstop(VTermState *state, int col)
 {
+  if(col < 0 || col >= state->cols) return; /* FieldKit patch */
   unsigned char mask = 1 << (col & 7);
   state->tabstops[col >> 3] |= mask;
 }
 
 static void clear_col_tabstop(VTermState *state, int col)
 {
+  if(col < 0 || col >= state->cols) return; /* FieldKit patch */
   unsigned char mask = 1 << (col & 7);
   state->tabstops[col >> 3] &= ~mask;
 }
 
 static int is_col_tabstop(VTermState *state, int col)
 {
+  if(col < 0 || col >= state->cols) return 0; /* FieldKit patch */
   unsigned char mask = 1 << (col & 7);
   return state->tabstops[col >> 3] & mask;
 }
@@ -359,8 +362,14 @@ static int on_text(const char bytes[], size_t len, void *user)
     uint32_t chars[VTERM_MAX_CHARS_PER_CELL + 1];
 
     for( ; i < glyph_ends; i++) {
-      chars[i - glyph_starts] = codepoints[i];
       int this_width = vterm_unicode_width(codepoints[i]);
+      /* FieldKit patch: control codepoints (e.g. UTF-8 encoded C1) report width -1,
+       * which drove the cursor column negative. Render them as U+FFFD instead. */
+      if(this_width < 0) {
+        codepoints[i] = 0xFFFD;
+        this_width = 1;
+      }
+      chars[i - glyph_starts] = codepoints[i];
 #ifdef DEBUG
       if(this_width < 0) {
         fprintf(stderr, "Text with negative-width codepoint U+%04x\n", codepoints[i]);
@@ -1234,6 +1243,10 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
     count = CSI_ARG_COUNT(args[0]);
     col = state->pos.col + count;
     UBOUND(col, row_width);
+    /* FieldKit patch: with no preceding glyph (or a zero-width one) the loop
+     * below never advanced the cursor and spun forever. */
+    if(state->combine_width <= 0 || !state->combine_chars[0])
+      break;
     while (state->pos.col < col) {
       putglyph(state, state->combine_chars, state->combine_width, state->pos);
       state->pos.col += state->combine_width;

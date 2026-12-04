@@ -222,6 +222,9 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
       if(c >= '0' && c <= '9') {
         if(vt->parser.v.csi.args[vt->parser.v.csi.argi] == CSI_ARG_MISSING)
           vt->parser.v.csi.args[vt->parser.v.csi.argi] = 0;
+        /* FieldKit patch: stop accumulating huge numbers (signed overflow). */
+        if(CSI_ARG(vt->parser.v.csi.args[vt->parser.v.csi.argi]) > 1000000)
+          break;
         vt->parser.v.csi.args[vt->parser.v.csi.argi] *= 10;
         vt->parser.v.csi.args[vt->parser.v.csi.argi] += c - '0';
         break;
@@ -231,8 +234,11 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
         c = ';';
       }
       if(c == ';') {
-        vt->parser.v.csi.argi++;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] = CSI_ARG_MISSING;
+        /* FieldKit patch: cap the argument index; extra arguments are dropped. */
+        if(vt->parser.v.csi.argi < CSI_ARGS_MAX - 1) {
+          vt->parser.v.csi.argi++;
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] = CSI_ARG_MISSING;
+        }
         break;
       }
 

@@ -144,3 +144,37 @@ TEST(logshell_noninteractive_logs_command) {
     free(log);
     rmrf(app);
 }
+
+TEST(ssh_stage_refuses_symlinked_dir) {
+    char app[64], stage[128], other[128];
+    mktmp(app);
+    put(app, "ssh/authorized_keys", "ssh-ed25519 AAAAC3Nza test@laptop\n", 0644);
+    snprintf(other, sizeof other, "%s/elsewhere", app);
+    mkdir(other, 0777);
+    snprintf(stage, sizeof stage, "%s/stage", app);
+    T_EQ_INT(symlink(other, stage), 0);
+    char err[200] = "";
+    T_ASSERT(sshd_stage_keys(app, stage, err, sizeof err) != 0);
+    T_CONTAINS(err, "not a private directory");
+    char kp[200]; snprintf(kp, sizeof kp, "%s/authorized_keys", other);
+    T_ASSERT(access(kp, F_OK) != 0);
+    rmrf(app);
+}
+
+TEST(ssh_stage_refuses_symlinked_keyfile) {
+    char app[64], stage[128], target[128];
+    mktmp(app);
+    put(app, "ssh/authorized_keys", "ssh-ed25519 AAAAC3Nza test@laptop\n", 0644);
+    snprintf(stage, sizeof stage, "%s/stage", app);
+    mkdir(stage, 0700);
+    snprintf(target, sizeof target, "%s/victim", app);
+    char kp[200]; snprintf(kp, sizeof kp, "%s/authorized_keys", stage);
+    T_EQ_INT(symlink(target, kp), 0);
+    char err[200] = "";
+    T_EQ_INT(sshd_stage_keys(app, stage, err, sizeof err), 0);   /* stale link replaced, not followed */
+    T_ASSERT(access(target, F_OK) != 0);
+    struct stat st;
+    T_EQ_INT(lstat(kp, &st), 0);
+    T_ASSERT(S_ISREG(st.st_mode));
+    rmrf(app);
+}

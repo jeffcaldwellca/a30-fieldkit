@@ -37,15 +37,25 @@ int sshd_stage_keys(const char *app_dir, const char *stage_dir, char *err, size_
     /* SD cards (FAT/exFAT) report every file as world-writable, which dropbear rejects,
      * so the keys are copied to tmpfs with strict modes. */
     if (mkdir(stage_dir, 0700) && errno != EEXIST) { snprintf(err, n, "Cannot create %s", stage_dir); free(keys); return -1; }
-    chmod(stage_dir, 0700);
+    /* Refuse a pre-existing path we don't own or that isn't a real directory (e.g. a
+     * symlink planted in /tmp), so nobody else can supply or swap the staged keys. */
+    struct stat st;
+    if (lstat(stage_dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || chmod(stage_dir, 0700)) {
+        snprintf(err, n, "%s is not a private directory; remove it and try again", stage_dir);
+        free(keys);
+        return -1;
+    }
     snprintf(dst, sizeof dst, "%s/authorized_keys", stage_dir);
     unlink(dst);
-    int fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+    int fd = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0) { snprintf(err, n, "Cannot write %s", dst); free(keys); return -1; }
     size_t len = strlen(keys);
     int ok = write(fd, keys, len) == (ssize_t)len;
+    if (fchmod(fd, 0600)) ok = 0;
     close(fd);
-    chmod(dst, 0600);
     free(keys);
     if (!ok) { snprintf(err, n, "Cannot write %s", dst); return -1; }
     return 0;

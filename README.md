@@ -43,8 +43,14 @@ It doesn't do over-the-air Wi-Fi attacks, and the A30 has no hardware for them.
 | Menu | switch Terminal / Presets (hold to exit) | same |
 
 The keyboard's bottom row has quick strings (`[quick]` in `fieldkit.conf`). The
-**keys** layer has Esc, Tab, Home/End, PgUp/PgDn, ^C ^D ^Z ^L ^R ^A ^E ^U ^W,
+**ABC** layer types one capital and drops back to lowercase; its symbols don't.
+The **keys** layer has Esc, Tab, Home/End, PgUp/PgDn, ^C ^D ^Z ^L ^R ^A ^E ^U ^W,
 F1-F10 and arrows. In Presets mode, Up/Down move, A selects, and B goes back.
+**Help & controls** in Presets lists all of this on the device.
+
+**Status bar:** mode tabs, then SSH (when on), RUN/DONE/FAIL for a preset running
+or finished in the background, LOG, Wi-Fi signal and IP, battery (blue when
+charging, orange or red when low), and the clock (`!` if never synced).
 
 ## Presets
 
@@ -68,6 +74,11 @@ Defined in `App/FieldKit/presets.conf`, editable without rebuilding:
   refused; to scan a bigger range, put it in a target list.
 - **One target** is picked from your target lists, the router, or the hosts the
   last "Find hosts" run found on this network.
+- After **Find hosts**, press **Y** to save the hosts as
+  `targets/found-<subnet>.txt`, ready for Common open ports and Service versions.
+- On any results screen, **X** runs the same check again. A check keeps running if
+  you switch to the terminal.
+- Each check shows its last result this session (✓ ok, or the exit status).
 - Values are never pasted into the command text. `{target}` becomes `"${FK_TARGET}"`,
   an environment variable set for that run, so a value (for example a target file
   named `$(reboot).txt`) can't run as code. The confirm screen and the log show the
@@ -76,6 +87,9 @@ Defined in `App/FieldKit/presets.conf`, editable without rebuilding:
   scroll on the confirm screen.
 
 ## Logs
+
+Read them on the device under Presets, then **View logs** (newest first). Up/Down
+scroll by line, L1/R1 by page, L2/R2 jump to the top/end, Left/Right pan wide lines.
 
 - Presets: `App/FieldKit/logs/YYYYMMDD-HHMMSS-<preset>.log`
 - Shell sessions: `App/FieldKit/logs/sessions/...-device.log` and `...-ssh.log`

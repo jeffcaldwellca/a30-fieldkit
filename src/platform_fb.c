@@ -33,15 +33,27 @@ static int open_fb(void) {
     return fb_mem == MAP_FAILED ? -1 : 0;
 }
 
+/* 1 if the device can report this key code (EV_KEY capability bits). */
+static int has_key(int fd, int code) {
+    unsigned long bits[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))];
+    memset(bits, 0, sizeof bits);
+    if (code < 0 || code > KEY_MAX || ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) < 0) return 0;
+    return (bits[code / (8 * sizeof(long))] >> (code % (8 * sizeof(long)))) & 1;
+}
+
 static void open_inputs(int grab) {
     n_in = 0;
-    for (int i = 0; i < 10 && n_in < MAX_INPUTS; i++) {
+    for (int i = 0; i < 16 && n_in < MAX_INPUTS; i++) {
         char path[32];
         snprintf(path, sizeof path, "/dev/input/event%d", i);
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         in_fds[n_in++] = fd;
-        if (grab && i == 3 && ioctl(fd, EVIOCGRAB, 1) == 0) grabbed_fd = fd;
+        /* Grab the device that has the A30's buttons (event3 on stock spruceOS, but
+         * found by capability so a different numbering still works). */
+        if (grab && grabbed_fd < 0 && cfg_ref && has_key(fd, cfg_ref->keycode[FK_BTN_A]) &&
+            has_key(fd, cfg_ref->keycode[FK_BTN_START]) && ioctl(fd, EVIOCGRAB, 1) == 0)
+            grabbed_fd = fd;
     }
 }
 

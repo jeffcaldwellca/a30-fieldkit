@@ -18,16 +18,24 @@ strip "$OUT/fieldkit"
 
 echo "== busybox + applet wrappers"
 cp /bin/busybox.static "$OUT/bin/busybox"
-for a in sh ash ip ping traceroute nslookup ntpd hwclock less vi top ps netstat wget nc; do
+APPLETS="sh ash ip ping traceroute nslookup ntpd hwclock less vi top ps netstat wget nc \
+  grep egrep sed awk find xargs head tail sort uniq cut tr wc ls cat cp mv rm mkdir rmdir ln \
+  chmod touch date df du free uptime dmesg kill killall pidof ifconfig route arp tar gzip gunzip \
+  zcat md5sum sha256sum hexdump xxd od strings diff tee timeout watch nohup env which clear \
+  reset stty base64 seq sleep printf test expr basename dirname realpath tftp telnet whois \
+  ping6 arping iplink ipaddr iproute"
+AVAILABLE=" $(/bin/busybox.static --list | tr '\n' ' ') "
+for a in $APPLETS; do
+    case "$AVAILABLE" in *" $a "*) ;; *) continue ;; esac
     cat > "$OUT/bin/$a" <<WRAP
 #!/bin/sh
-exec "\$(dirname "\$0")/busybox" $a "\$@"
+exec "\${0%/*}/busybox" $a "\$@"
 WRAP
     chmod +x "$OUT/bin/$a"
 done
 
 echo "== bundled tools"
-for t in nmap dropbear dropbearkey dbclient scp curl tmux /usr/lib/ssh/sftp-server; do
+for t in nmap dropbear dropbearkey dbclient scp curl tmux rsync /usr/lib/ssh/sftp-server; do
     sh device/bundle-tool.sh "$t" "$OUT"
 done
 cp -R /usr/share/nmap "$OUT/share/nmap"

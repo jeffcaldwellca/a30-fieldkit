@@ -24,7 +24,7 @@ else
 endif
 LIBS := -lutil
 
-.PHONY: all mac test clean font asan device dist ubsan-arm
+.PHONY: all mac test clean font asan device dist ubsan-arm check-dist
 all: mac
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
@@ -82,3 +82,7 @@ ubsan-arm:
 	  -fsanitize=signed-integer-overflow,shift,bounds -fsanitize-undefined-trap-on-error \
 	  -o /tmp/ubsan tests/test_main.c tests/test_vterm_hostile.c src/vtscreen.c third_party/libvterm/src/*.c \
 	  && for t in csi_ c1_ rep_ vts_finish; do /tmp/ubsan $$t || exit 1; done'
+
+# Runs every bundled command once in a glibc ARMv7 container laid out like the SD card.
+check-dist:
+	docker run --rm --platform linux/arm/v7 -v "$(CURDIR)/dist":/mnt/SDCARD -v "$(CURDIR)/device":/d debian:bookworm-slim sh /d/check-dist.sh

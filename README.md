@@ -133,6 +133,7 @@ make asan      # hostile terminal-input tests under AddressSanitizer
 make ubsan-arm # the same on 32-bit ARMv7 with signed-overflow trapping (Docker)
 make mac       # desktop build: ./build/fieldkit --app-dir sdcard/FieldKit
 make dist      # device build -> dist/App/FieldKit, dist/App/FieldKitProbe
+make check-dist  # run every bundled command once in an ARMv7 container
 ```
 
 The Mac build maps keys to A30 buttons: arrows are the D-pad, X=A, Z=B, S=X, A=Y,
@@ -142,8 +143,9 @@ switch to typing directly. Debug flags: `--presets`, `--press a,down,a`,
 
 **Layout of the device build:**
 - `fieldkit` is a static ARMv7 binary.
-- `bin/busybox` provides `sh`, `ip`, `ping`, `ntpd` and other basics.
-- nmap, curl, tmux, dropbear and sftp-server are Alpine binaries run through the bundled musl
+- `bin/busybox` plus about 80 command wrappers (`sh`, `ip`, `ping`, `grep`, `awk`,
+  `tar`, `nc`, `whois` and more). Anything else busybox has is `busybox <name>`.
+- nmap, curl, tmux, rsync, dropbear and sftp-server are Alpine binaries run through the bundled musl
   loader (`lib/ld-musl-armhf.so.1`), via wrapper scripts in `bin/`, so nothing
   depends on the A30's own libc.
 

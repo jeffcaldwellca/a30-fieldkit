@@ -15,8 +15,9 @@ done
 [ -f "$OUT/lib/ld-musl-armhf.so.1" ] || cp -L /lib/ld-musl-armhf.so.1 "$OUT/lib/ld-musl-armhf.so.1"
 cat > "$OUT/bin/$NAME" <<WRAP
 #!/bin/sh
-# Locate the app folder from this script's own path, not \$FK_HOME.
-D="\$(cd "\$(dirname "\$0")/.." && pwd)"
+# Locate the app folder from this script's own path, not \$FK_HOME. Shell built-ins
+# only: bin/ also holds a "dirname" wrapper, which would end up calling itself.
+D="\$(cd "\${0%/*}/.." && pwd)"
 exec "\$D/lib/ld-musl-armhf.so.1" --library-path "\$D/lib" "\$D/libexec/$NAME" "\$@"
 WRAP
 chmod +x "$OUT/bin/$NAME" "$OUT/libexec/$NAME"

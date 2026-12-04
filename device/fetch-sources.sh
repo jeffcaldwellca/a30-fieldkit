@@ -20,9 +20,18 @@ done | sort -u)
 echo "copyleft origins: $ORIGINS"
 
 W=/tmp/aports
-rm -rf "$W" dist/sources
-git clone -q --depth 1 --filter=blob:none --sparse -b 3.22-stable \
-    https://gitlab.alpinelinux.org/alpine/aports.git "$W"
+rm -rf dist/sources
+# Alpine's GitLab refuses some automated clients (HTTP 418 from GitHub Actions),
+# so use the official GitHub mirror first and GitLab as the fallback.
+cloned=
+for url in https://github.com/alpinelinux/aports.git https://gitlab.alpinelinux.org/alpine/aports.git; do
+    rm -rf "$W"
+    if git clone -q --depth 1 --filter=blob:none --sparse -b 3.22-stable "$url" "$W"; then
+        cloned=$url; break
+    fi
+done
+[ -n "$cloned" ] || { echo "could not clone aports" >&2; exit 1; }
+echo "aports from $cloned at $(git -C "$W" rev-parse --short HEAD)"
 for o in $ORIGINS; do
     for repo in main community; do
         (cd "$W" && git sparse-checkout add "$repo/$o" >/dev/null 2>&1) || true
@@ -30,6 +39,8 @@ for o in $ORIGINS; do
 done
 mkdir -p dist/sources
 export SRCDEST=/tmp/distfiles; mkdir -p "$SRCDEST"
+# abuild falls back to Alpine's copy of each upstream archive if upstream fails.
+export DISTFILES_MIRROR=https://distfiles.alpinelinux.org/distfiles/v3.22
 for o in $ORIGINS; do
     d=$(ls -d "$W"/main/"$o" "$W"/community/"$o" 2>/dev/null | head -1)
     [ -n "$d" ] || { echo "missing aport for $o" >&2; exit 1; }

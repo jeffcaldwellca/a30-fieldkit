@@ -15,6 +15,7 @@ void vts_set_pushline_cb(vtscreen *v, vts_pushline_fn fn, void *user);
 /* Row text as UTF-8 with trailing spaces trimmed. */
 const char *vts_row_text(vtscreen *v, int row, char *buf, size_t n);
 int vts_altscreen(vtscreen *v);
+int vts_cursor_visible(vtscreen *v);
 /* Writes the current screen to the transcript (trailing blank lines trimmed). */
 void vts_finish(vtscreen *v);
 void vts_free(vtscreen *v);

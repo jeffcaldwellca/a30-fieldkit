@@ -1,33 +1,298 @@
-/* Temporary test-card main (replaced in Task 6). */
-#include "platform.h"
+#include "config.h"
 #include "gfx.h"
+#include "keyboard.h"
+#include "platform.h"
+#include "term.h"
+#include "transcript.h"
+#include <limits.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+enum { MODE_TERM, MODE_PRESETS };
+#define STATUS_H 16
+
+typedef struct {
+    fk_config cfg;
+    fk_canvas *c;
+    int mode;
+    term *t;
+    FILE *sess;
+    char sess_path[1024];
+    long sess_start;
+    kb_state kb;
+    int menu_down; long menu_t;
+    int held; fk_button held_btn; long next_repeat;
+    int quit;
+    char screenshot[512]; long screenshot_at;
+    char demo_type[512]; long demo_at;
+    char env_home[600], env_env[600];
+} app;
+
+static long now_ms(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void exe_dir(char *out, size_t n) {
+    char path[PATH_MAX] = "";
+#ifdef __APPLE__
+    uint32_t sz = sizeof path;
+    if (_NSGetExecutablePath(path, &sz) != 0) path[0] = 0;
+#else
+    ssize_t l = readlink("/proc/self/exe", path, sizeof path - 1);
+    path[l > 0 ? l : 0] = 0;
+#endif
+    char *slash = strrchr(path, '/');
+    if (slash) *slash = 0;
+    snprintf(out, n, "%s", path[0] ? path : ".");
+}
+
+static void fill_context(app *a, log_context *ctx) {
+    memset(ctx, 0, sizeof *ctx);
+    time_t t = time(NULL);
+    struct tm tm; localtime_r(&t, &tm);
+    strftime(ctx->time_iso, sizeof ctx->time_iso, "%Y-%m-%dT%H:%M:%S%z", &tm);
+    snprintf(ctx->time_source, sizeof ctx->time_source, "%s", a->cfg.is_device ? "unsynced" : "system");
+    snprintf(ctx->iface, sizeof ctx->iface, "%s", a->cfg.iface);
+}
+
+/* ---- terminal geometry and lifecycle ---- */
+
+static int term_rows_for(app *a) {
+    int h = FK_H - STATUS_H - (a->kb.visible ? kb_height_px() : 0);
+    return h / FK_CELL_H;
+}
+
+static void open_session_log(app *a) {
+    a->sess = NULL;
+    if (!a->cfg.sessions_log) return;
+    char dir[700];
+    snprintf(dir, sizeof dir, "%s/logs/sessions", a->cfg.app_dir);
+    if (mkdirs(dir)) return;
+    log_name(a->sess_path, sizeof a->sess_path, dir, time(NULL), "device");
+    a->sess = fopen(a->sess_path, "w");
+    if (!a->sess) return;
+    log_context ctx;
+    fill_context(a, &ctx);
+    const char *kv[] = {"session", "device"};
+    log_header(a->sess, "session", &ctx, kv, 1);
+}
+
+static void start_shell(app *a) {
+    open_session_log(a);
+    snprintf(a->env_home, sizeof a->env_home, "FK_HOME=%s", a->cfg.app_dir);
+    snprintf(a->env_env, sizeof a->env_env, "ENV=%s/etc/profile", a->cfg.app_dir);
+    char *env[] = {a->env_home, a->env_env, NULL};
+    a->t = term_open(a->cfg.shell, term_rows_for(a), FK_W / FK_CELL_W, a->sess, env);
+    a->sess_start = now_ms();
+}
+
+static void end_shell(app *a) {
+    if (!a->t) return;
+    term *t = a->t;
+    a->t = NULL;
+    int exited = term_pump(t) < 0;
+    int code = term_close(t);
+    if (a->sess) {
+        char status[32];
+        if (exited) snprintf(status, sizeof status, "exit %d", code);
+        else snprintf(status, sizeof status, "closed");
+        log_footer(a->sess, status, (now_ms() - a->sess_start) / 1000.0);
+        fclose(a->sess);
+        a->sess = NULL;
+    }
+}
+
+/* ---- drawing ---- */
+
+static void draw_status(app *a) {
+    fk_canvas *c = a->c;
+    gfx_fill(c, 0, 0, c->w, STATUS_H, 0x0B0F12);
+    int x = 4;
+    x += 8 * gfx_text(c, x, 0, " TERMINAL ", a->mode == MODE_TERM ? 0x0B0F12 : FK_DIM,
+                      a->mode == MODE_TERM ? FK_ACCENT : 0x0B0F12);
+    x += 8;
+    gfx_text(c, x, 0, " PRESETS ", a->mode == MODE_PRESETS ? 0x0B0F12 : FK_DIM,
+             a->mode == MODE_PRESETS ? FK_ACCENT : 0x0B0F12);
+    char right[96], clock[16];
+    time_t t = time(NULL);
+    struct tm tm; localtime_r(&t, &tm);
+    strftime(clock, sizeof clock, "%H:%M", &tm);
+    snprintf(right, sizeof right, "%s %s", a->cfg.sessions_log ? "LOG" : "", clock);
+    gfx_text(c, c->w - 4 - (int)strlen(right) * FK_CELL_W, 0, right, FK_FG, 0x0B0F12);
+}
+
+static void draw_term_mode(app *a) {
+    fk_canvas *c = a->c;
+    int rows = term_rows_for(a);
+    gfx_fill(c, 0, STATUS_H, c->w, c->h - STATUS_H, FK_BG);
+    if (a->t) {
+        term_render(a->t, c, STATUS_H, rows);
+    } else {
+        gfx_text(c, 16, STATUS_H + 32, "Shell exited.", FK_WARN, FK_BG);
+        gfx_text(c, 16, STATUS_H + 56, "Press A or Start for a new shell.", FK_FG, FK_BG);
+    }
+    if (a->kb.visible) kb_draw(&a->kb, c, &a->cfg);
+}
+
+static void draw_presets_mode(app *a) {
+    gfx_fill(a->c, 0, STATUS_H, a->c->w, a->c->h - STATUS_H, FK_BG);
+    gfx_text(a->c, 16, STATUS_H + 32, "Presets", FK_FG, FK_BG);
+}
+
+static void render(app *a) {
+    if (a->mode == MODE_TERM) draw_term_mode(a); else draw_presets_mode(a);
+    draw_status(a);
+    plat_present(a->c);
+}
+
+static int write_bmp(const fk_canvas *c, const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    int row = c->w * 3, pad = (4 - row % 4) % 4, size = (row + pad) * c->h;
+    unsigned char h[54] = {'B', 'M'};
+    int fs = 54 + size;
+    memcpy(h + 2, &fs, 4); h[10] = 54; h[14] = 40;
+    memcpy(h + 18, &c->w, 4); memcpy(h + 22, &c->h, 4);
+    h[26] = 1; h[28] = 24; memcpy(h + 34, &size, 4);
+    fwrite(h, 1, 54, f);
+    for (int y = c->h - 1; y >= 0; y--) {
+        for (int x = 0; x < c->w; x++) {
+            uint32_t p = c->px[y * c->w + x];
+            unsigned char px[3] = {p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF};
+            fwrite(px, 1, 3, f);
+        }
+        static const unsigned char z[3] = {0};
+        fwrite(z, 1, pad, f);
+    }
+    return fclose(f);
+}
+
+/* ---- input ---- */
+
+static int repeats(fk_button b) {
+    return b == FK_BTN_UP || b == FK_BTN_DOWN || b == FK_BTN_LEFT || b == FK_BTN_RIGHT || b == FK_BTN_B;
+}
+
+static void term_button(app *a, fk_button b) {
+    if (!a->t) {
+        if (b == FK_BTN_A || b == FK_BTN_START) start_shell(a);
+        return;
+    }
+    kb_out o = kb_press(&a->kb, b, &a->cfg);
+    for (int i = 0; i < o.nact; i++) term_send(a->t, &o.act[i]);
+    if (o.scroll) term_scroll(a->t, o.scroll);
+    if (o.toggled) term_resize(a->t, term_rows_for(a), FK_W / FK_CELL_W);
+}
+
+static void handle_button(app *a, fk_button b) {
+    if (a->mode == MODE_TERM) term_button(a, b);
+}
+
+static void handle_input(app *a, const fk_input *in) {
+    long now = now_ms();
+    if (in->kind == FK_IN_QUIT) { a->quit = 1; return; }
+    if (in->kind == FK_IN_TEXT) {
+        if (a->mode == MODE_TERM && a->t) {
+            kb_action act = {KA_STRING, 0, 0, FK_KEY_NONE, in->text};
+            term_send(a->t, &act);
+        }
+        return;
+    }
+    if (in->btn == FK_BTN_MENU) {
+        if (in->pressed) { a->menu_down = 1; a->menu_t = now; }
+        else if (a->menu_down) {
+            a->menu_down = 0;
+            if (now - a->menu_t < 600) a->mode = a->mode == MODE_TERM ? MODE_PRESETS : MODE_TERM;
+        }
+        return;
+    }
+    if (!in->pressed) {
+        if (a->held && a->held_btn == in->btn) a->held = 0;
+        return;
+    }
+    if (repeats(in->btn)) { a->held = 1; a->held_btn = in->btn; a->next_repeat = now + 400; }
+    handle_button(a, in->btn);
+}
+
+/* ---- main ---- */
+
+static void on_signal(int s) { (void)s; }
+
+static void usage(void) {
+    fprintf(stderr, "usage: fieldkit [--app-dir DIR] [--probe] [--log-shell] [--version]\n"
+                    "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT]\n");
+}
 
 int main(int argc, char **argv) {
-    fk_config cfg;
+    static app A;
+    app *a = &A;
+    int is_device =
 #ifdef __linux__
-    config_defaults(&cfg, 1);
+        1;
 #else
-    config_defaults(&cfg, 0);
+        0;
 #endif
-    for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--app-dir") && i + 1 < argc) snprintf(cfg.app_dir, sizeof cfg.app_dir, "%s", argv[++i]);
-    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--probe")) return plat_probe(&cfg);
-    if (plat_init(&cfg)) return 1;
-    fk_canvas *c = gfx_canvas_new(FK_W, FK_H);
-    gfx_fill(c, 0, 0, FK_W, FK_H, FK_BG);
-    gfx_text(c, 16, 16, "Field Kit test card - Escape/Menu quits", FK_ACCENT, FK_BG);
-    for (int i = 0; i < 26; i++) gfx_glyph(c, 16 + i * 8, 48, 'A' + i, FK_FG, FK_BG);
-    for (;;) {
-        plat_present(c);
-        fk_input in[8];
-        int n = plat_poll(in, 8, 100, NULL, 0);
-        for (int i = 0; i < n; i++)
-            if (in[i].kind == FK_IN_QUIT || (in[i].kind == FK_IN_BUTTON && in[i].btn == FK_BTN_MENU)) goto done;
+    config_defaults(&a->cfg, is_device);
+    exe_dir(a->cfg.app_dir, sizeof a->cfg.app_dir);
+    int probe = 0, after = 1500;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--app-dir") && i + 1 < argc) snprintf(a->cfg.app_dir, sizeof a->cfg.app_dir, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--probe")) probe = 1;
+        else if (!strcmp(argv[i], "--version")) { printf("fieldkit %s\n", FK_VERSION); return 0; }
+        else if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) snprintf(a->screenshot, sizeof a->screenshot, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--after") && i + 1 < argc) after = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--type") && i + 1 < argc) snprintf(a->demo_type, sizeof a->demo_type, "%s", argv[++i]);
+        else { usage(); return 2; }
     }
-done:
-    gfx_canvas_free(c);
+    char path[700], err[256] = "";
+    snprintf(path, sizeof path, "%s/fieldkit.conf", a->cfg.app_dir);
+    if (config_load(&a->cfg, path, err, sizeof err)) fprintf(stderr, "fieldkit: %s (using defaults)\n", err);
+    if (probe) return plat_probe(&a->cfg);
+
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGHUP, on_signal);
+    if (plat_init(&a->cfg)) return 1;
+    a->c = gfx_canvas_new(FK_W, FK_H);
+    kb_init(&a->kb);
+    start_shell(a);
+    long start = now_ms();
+    if (a->screenshot[0]) a->screenshot_at = start + after;
+    if (a->demo_type[0]) a->demo_at = start + 400;
+
+    while (!a->quit) {
+        long now = now_ms();
+        if (a->menu_down && now - a->menu_t >= 800) break;   /* hold Menu: exit */
+        if (a->held && now >= a->next_repeat) { handle_button(a, a->held_btn); a->next_repeat = now + 80; }
+        if (a->demo_at && now >= a->demo_at && a->t) {
+            kb_action act = {KA_STRING, 0, 0, FK_KEY_NONE, a->demo_type};
+            term_send(a->t, &act);
+            a->demo_at = 0;
+        }
+        if (a->t && term_pump(a->t) < 0) end_shell(a);
+        render(a);
+        if (a->screenshot_at && now >= a->screenshot_at) {
+            write_bmp(a->c, a->screenshot);
+            break;
+        }
+        int fds[4], nfds = 0;
+        if (a->t) fds[nfds++] = term_fd(a->t);
+        int timeout = 100;
+        if (a->held) { long d = a->next_repeat - now; timeout = d < 0 ? 0 : (d < timeout ? (int)d : timeout); }
+        if (a->menu_down) timeout = 20;
+        fk_input in[16];
+        int n = plat_poll(in, 16, timeout, fds, nfds);
+        for (int i = 0; i < n; i++) handle_input(a, &in[i]);
+    }
+    end_shell(a);
+    gfx_canvas_free(a->c);
     plat_shutdown();
     return 0;
 }

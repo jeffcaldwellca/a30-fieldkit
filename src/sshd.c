@@ -94,29 +94,59 @@ int sshd_pick_stage_root(char *out, size_t n) {
     return -1;
 }
 
-static void pid_path(char *out, size_t n) {
-    /* An existing pid file wins (SSH left running by an earlier session). */
-    for (size_t i = 0; i < sizeof stage_candidates / sizeof *stage_candidates; i++) {
-        snprintf(out, n, "%s/%s/dropbear.pid", stage_candidates[i], STAGE_NAME);
-        if (access(out, F_OK) == 0) return;
+pid_t sshd_read_pid_file(const char *path) {
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    struct stat st;
+    char buf[32] = "";
+    pid_t pid = 0;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_uid == 0 || st.st_uid == geteuid()) &&
+        !(st.st_mode & (S_IWGRP | S_IWOTH))) {
+        ssize_t r = read(fd, buf, sizeof buf - 1);
+        if (r > 0) { buf[r] = 0; pid = (pid_t)atoi(buf); }
     }
+    close(fd);
+    return pid > 1 ? pid : 0;
+}
+
+int sshd_pid_is_dropbear(pid_t pid) {
+#ifdef __linux__
+    char path[64], cmd[512] = "";
+    snprintf(path, sizeof path, "/proc/%d/cmdline", (int)pid);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, cmd, sizeof cmd - 1);
+    close(fd);
+    if (r <= 0) return 0;
+    for (ssize_t i = 0; i < r; i++) if (!cmd[i]) cmd[i] = ' ';
+    cmd[r] = 0;
+    return strstr(cmd, "dropbear") != NULL && strstr(cmd, "dropbearkey") == NULL;
+#else
+    (void)pid;
+    return 0;
+#endif
+}
+
+/* The pid file lives only in a validated stage root; there is no /tmp fallback. */
+static int pid_path(char *out, size_t n) {
     char root[256];
-    if (sshd_pick_stage_root(root, sizeof root) == 0) snprintf(out, n, "%s/dropbear.pid", root);
-    else snprintf(out, n, "/tmp/%s.pid", STAGE_NAME);
+    if (sshd_pick_stage_root(root, sizeof root)) return -1;
+    snprintf(out, n, "%s/dropbear.pid", root);
+    return 0;
 }
 
 static pid_t read_pid(void) {
     char pf[300];
-    pid_path(pf, sizeof pf);
-    char *s = read_file(pf, NULL);
-    pid_t p = s ? (pid_t)atoi(s) : 0;
-    free(s);
-    return p;
+    if (pid_path(pf, sizeof pf)) return 0;
+    pid_t p = sshd_read_pid_file(pf);
+    return p && sshd_pid_is_dropbear(p) ? p : 0;
 }
 
 int sshd_running(void) {
-    pid_t p = read_pid();
-    return p > 0 && kill(p, 0) == 0;
+    return read_pid() > 0;
 }
 
 static int run_wait(char *const argv[]) {
@@ -169,8 +199,9 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
 
 void sshd_stop(void) {
     char pf[300];
-    pid_path(pf, sizeof pf);
+    if (pid_path(pf, sizeof pf)) return;
     pid_t p = read_pid();
     if (p > 0) kill(p, SIGTERM);
-    unlink(pf);
+    char root[256];
+    if (p > 0 && sshd_pick_stage_root(root, sizeof root) == 0 && sshd_chain_safe(root)) unlink(pf);
 }

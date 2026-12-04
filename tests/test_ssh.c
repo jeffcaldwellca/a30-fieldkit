@@ -210,3 +210,24 @@ TEST(ssh_pick_stage_root_avoids_tmp) {
         T_EQ_INT(sshd_chain_safe(parent[0] ? parent : "/"), 1);
     }
 }
+
+TEST(ssh_pid_file_must_be_private_regular_file) {
+    char app[64], p[128], l[128];
+    mktmp(app);
+    snprintf(p, sizeof p, "%s/db.pid", app);
+    put(app, "db.pid", "4242\n", 0644);
+    T_EQ_INT(sshd_read_pid_file(p), 4242);
+    chmod(p, 0666);
+    T_EQ_INT(sshd_read_pid_file(p), 0);          /* writable by others: ignored */
+    chmod(p, 0644);
+    snprintf(l, sizeof l, "%s/link.pid", app);
+    symlink(p, l);
+    T_EQ_INT(sshd_read_pid_file(l), 0);          /* symlink: ignored */
+    T_EQ_INT(sshd_read_pid_file("/nonexistent/x.pid"), 0);
+    rmrf(app);
+}
+
+TEST(ssh_only_signals_dropbear) {
+    T_EQ_INT(sshd_pid_is_dropbear(getpid()), 0);
+    T_EQ_INT(sshd_pid_is_dropbear(1), 0);
+}

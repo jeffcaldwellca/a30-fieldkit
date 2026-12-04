@@ -12,8 +12,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define STAGE_DIR "/tmp/fieldkit-ssh"
-#define PID_FILE STAGE_DIR "/dropbear.pid"
+/* dropbear checks every directory from authorized_keys up to / (it must be owned by
+ * root or the user and not group/other writable), so /tmp is out. The keys are staged
+ * under the first of these root-owned tmpfs locations whose whole chain passes. */
+static const char *stage_candidates[] = {"/run", "/var/run", "/dev"};
+#define STAGE_NAME "fieldkit-ssh"
 
 static int has_key_line(const char *text) {
     for (const char *p = text; p && *p;) {
@@ -21,6 +24,18 @@ static int has_key_line(const char *text) {
         if (*p && *p != '\n' && *p != '#') return 1;
         p = strchr(p, '\n');
         if (p) p++;
+    }
+    return 0;
+}
+
+int sshd_private_dir(const char *path, char *err, size_t n) {
+    if (mkdir(path, 0700) && errno != EEXIST) { snprintf(err, n, "Cannot create %s", path); return -1; }
+    /* Refuse a pre-existing path we don't own or that isn't a real directory (e.g. a
+     * symlink planted in /tmp), so nobody else can supply or swap the staged keys. */
+    struct stat st;
+    if (lstat(path, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || chmod(path, 0700)) {
+        snprintf(err, n, "%s is not a private directory; remove it and try again", path);
+        return -1;
     }
     return 0;
 }
@@ -36,15 +51,7 @@ int sshd_stage_keys(const char *app_dir, const char *stage_dir, char *err, size_
     }
     /* SD cards (FAT/exFAT) report every file as world-writable, which dropbear rejects,
      * so the keys are copied to tmpfs with strict modes. */
-    if (mkdir(stage_dir, 0700) && errno != EEXIST) { snprintf(err, n, "Cannot create %s", stage_dir); free(keys); return -1; }
-    /* Refuse a pre-existing path we don't own or that isn't a real directory (e.g. a
-     * symlink planted in /tmp), so nobody else can supply or swap the staged keys. */
-    struct stat st;
-    if (lstat(stage_dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || chmod(stage_dir, 0700)) {
-        snprintf(err, n, "%s is not a private directory; remove it and try again", stage_dir);
-        free(keys);
-        return -1;
-    }
+    if (sshd_private_dir(stage_dir, err, n)) { free(keys); return -1; }
     snprintf(dst, sizeof dst, "%s/authorized_keys", stage_dir);
     unlink(dst);
 #ifndef O_NOFOLLOW
@@ -61,8 +68,47 @@ int sshd_stage_keys(const char *app_dir, const char *stage_dir, char *err, size_
     return 0;
 }
 
+int sshd_chain_safe(const char *path) {
+    char p[1024];
+    snprintf(p, sizeof p, "%s", path);
+    for (;;) {
+        struct stat st;
+        if (stat(p[0] ? p : "/", &st)) return 0;
+        if ((st.st_uid != 0 && st.st_uid != geteuid()) || (st.st_mode & (S_IWGRP | S_IWOTH))) return 0;
+        char *sep = strrchr(p, '/');
+        if (!sep || !p[0]) return 1;
+        *sep = 0;
+        if (!p[0]) {   /* reached "/": check it once more as the root */
+            if (stat("/", &st)) return 0;
+            return !((st.st_uid != 0 && st.st_uid != geteuid()) || (st.st_mode & (S_IWGRP | S_IWOTH)));
+        }
+    }
+}
+
+int sshd_pick_stage_root(char *out, size_t n) {
+    for (size_t i = 0; i < sizeof stage_candidates / sizeof *stage_candidates; i++) {
+        if (!sshd_chain_safe(stage_candidates[i])) continue;
+        snprintf(out, n, "%s/%s", stage_candidates[i], STAGE_NAME);
+        return 0;
+    }
+    return -1;
+}
+
+static void pid_path(char *out, size_t n) {
+    /* An existing pid file wins (SSH left running by an earlier session). */
+    for (size_t i = 0; i < sizeof stage_candidates / sizeof *stage_candidates; i++) {
+        snprintf(out, n, "%s/%s/dropbear.pid", stage_candidates[i], STAGE_NAME);
+        if (access(out, F_OK) == 0) return;
+    }
+    char root[256];
+    if (sshd_pick_stage_root(root, sizeof root) == 0) snprintf(out, n, "%s/dropbear.pid", root);
+    else snprintf(out, n, "/tmp/%s.pid", STAGE_NAME);
+}
+
 static pid_t read_pid(void) {
-    char *s = read_file(PID_FILE, NULL);
+    char pf[300];
+    pid_path(pf, sizeof pf);
+    char *s = read_file(pf, NULL);
     pid_t p = s ? (pid_t)atoi(s) : 0;
     free(s);
     return p;
@@ -90,8 +136,15 @@ static int run_wait(char *const argv[]) {
 int sshd_start(const fk_config *cfg, char *err, size_t n) {
     if (!cfg->is_device) { snprintf(err, n, "SSH runs on the device only"); return -1; }
     if (sshd_running()) return 0;
-    if (sshd_stage_keys(cfg->app_dir, STAGE_DIR, err, n)) return -1;
-    char hostkey[700], dropbear[700], keygen[700], forced[800], port[16];
+    char root[256], keys[300], pidf[320];
+    if (sshd_pick_stage_root(root, sizeof root)) {
+        snprintf(err, n, "No safe place for SSH keys (/run, /var/run or /dev must be root-owned and not world-writable)");
+        return -1;
+    }
+    snprintf(keys, sizeof keys, "%s/keys", root);
+    snprintf(pidf, sizeof pidf, "%s/dropbear.pid", root);
+    if (sshd_private_dir(root, err, n) || sshd_stage_keys(cfg->app_dir, keys, err, n)) return -1;
+    char hostkey[700], dropbear[700], keygen[700], forced[1200], port[16];
     snprintf(hostkey, sizeof hostkey, "%s/ssh/hostkey_ed25519", cfg->app_dir);
     snprintf(dropbear, sizeof dropbear, "%s/bin/dropbear", cfg->app_dir);
     snprintf(keygen, sizeof keygen, "%s/bin/dropbearkey", cfg->app_dir);
@@ -101,10 +154,10 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
         char *kg[] = {keygen, "-t", "ed25519", "-f", hostkey, NULL};
         if (run_wait(kg)) { snprintf(err, n, "Could not create the SSH host key (%s)", keygen); return -1; }
     }
-    unlink(PID_FILE);
+    unlink(pidf);
     /* dropbear forks into the background and writes its pid file. */
-    char *db[] = {dropbear, "-p", port, "-s", "-g", "-D", STAGE_DIR, "-r", hostkey,
-                  "-c", forced, "-P", PID_FILE, NULL};
+    char *db[] = {dropbear, "-p", port, "-s", "-g", "-D", keys, "-r", hostkey,
+                  "-c", forced, "-P", pidf, NULL};
     if (run_wait(db)) { snprintf(err, n, "dropbear failed to start on port %s", port); return -1; }
     for (int i = 0; i < 20; i++) {
         if (sshd_running()) return 0;
@@ -115,7 +168,9 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
 }
 
 void sshd_stop(void) {
+    char pf[300];
+    pid_path(pf, sizeof pf);
     pid_t p = read_pid();
     if (p > 0) kill(p, SIGTERM);
-    unlink(PID_FILE);
+    unlink(pf);
 }

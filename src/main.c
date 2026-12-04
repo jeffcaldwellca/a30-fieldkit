@@ -273,7 +273,7 @@ static void debug_press(app *a) {
 static void on_signal(int s) { (void)s; }
 
 static void usage(void) {
-    fprintf(stderr, "usage: fieldkit [--app-dir DIR] [--probe] [--log-shell] [--version]\n"
+    fprintf(stderr, "usage: fieldkit [--app-dir DIR] [--probe] [--log-shell] [--ssh-start] [--ssh-stop] [--version]\n"
                     "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT] [--presets] [--press a,b,...]\n");
 }
 
@@ -288,11 +288,13 @@ int main(int argc, char **argv) {
 #endif
     config_defaults(&a->cfg, is_device);
     exe_dir(a->cfg.app_dir, sizeof a->cfg.app_dir);
-    int probe = 0, logshell = 0, after = 1500;
+    int probe = 0, logshell = 0, ssh_cmd = 0, after = 1500;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--app-dir") && i + 1 < argc) snprintf(a->cfg.app_dir, sizeof a->cfg.app_dir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--probe")) probe = 1;
         else if (!strcmp(argv[i], "--log-shell")) logshell = 1;
+        else if (!strcmp(argv[i], "--ssh-start")) ssh_cmd = 1;
+        else if (!strcmp(argv[i], "--ssh-stop")) ssh_cmd = 2;
         else if (!strcmp(argv[i], "--version")) { printf("fieldkit %s\n", FK_VERSION); return 0; }
         else if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) snprintf(a->screenshot, sizeof a->screenshot, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--after") && i + 1 < argc) after = atoi(argv[++i]);
@@ -306,6 +308,13 @@ int main(int argc, char **argv) {
     if (config_load(&a->cfg, path, err, sizeof err)) fprintf(stderr, "fieldkit: %s (using defaults)\n", err);
     if (probe) return plat_probe(&a->cfg);
     if (logshell) { fk_setup_env(&a->cfg); return logshell_main(&a->cfg); }
+    if (ssh_cmd == 2) { sshd_stop(); return 0; }
+    if (ssh_cmd == 1) {
+        fk_setup_env(&a->cfg);
+        if (sshd_start(&a->cfg, err, sizeof err)) { fprintf(stderr, "fieldkit: %s\n", err); return 1; }
+        printf("SSH running on port %d\n", a->cfg.ssh_port);
+        return 0;
+    }
 
     signal(SIGPIPE, SIG_IGN);
     signal(SIGHUP, on_signal);

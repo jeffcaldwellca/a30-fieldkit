@@ -24,7 +24,7 @@ else
 endif
 LIBS := -lutil
 
-.PHONY: all mac test clean font asan
+.PHONY: all mac test clean font asan device dist
 all: mac
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
@@ -67,3 +67,10 @@ asan:
 	$(CC) -std=c11 $(ASAN) -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE $(CPPFLAGS) -w -o $(BUILD)/asan/tests \
 	  tests/test_main.c tests/test_vterm_hostile.c src/vtscreen.c third_party/libvterm/src/*.c
 	./$(BUILD)/asan/tests
+
+# ARMv7 device build in Docker: static fieldkit + bundled tools -> dist/App/{FieldKit,FieldKitProbe}
+DOCKER_IMG := fieldkit-build
+device:
+	docker build -q --platform linux/arm/v7 -t $(DOCKER_IMG) device
+	docker run --rm --platform linux/arm/v7 -v "$(CURDIR)":/src $(DOCKER_IMG) sh /src/device/build.sh
+dist: device

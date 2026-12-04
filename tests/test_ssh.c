@@ -178,3 +178,35 @@ TEST(ssh_stage_refuses_symlinked_keyfile) {
     T_ASSERT(S_ISREG(st.st_mode));
     rmrf(app);
 }
+
+TEST(ssh_private_dir_creates_0700_and_refuses_links) {
+    char app[64], d[128], link[128];
+    mktmp(app);
+    snprintf(d, sizeof d, "%s/priv", app);
+    char err[200] = "";
+    T_EQ_INT(sshd_private_dir(d, err, sizeof err), 0);
+    struct stat st;
+    T_EQ_INT(lstat(d, &st), 0);
+    T_EQ_INT(st.st_mode & 0777, 0700);
+    snprintf(link, sizeof link, "%s/link", app);
+    symlink(d, link);
+    T_ASSERT(sshd_private_dir(link, err, sizeof err) != 0);
+    rmrf(app);
+}
+
+TEST(ssh_chain_safe_matches_dropbear_rule) {
+    T_EQ_INT(sshd_chain_safe("/usr/bin"), 1);      /* root-owned, 0755 all the way up */
+    T_EQ_INT(sshd_chain_safe("/tmp"), 0);          /* world-writable */
+    T_EQ_INT(sshd_chain_safe("/tmp/anything/below"), 0);
+    T_EQ_INT(sshd_chain_safe("/nonexistent-xyz"), 0);
+}
+
+TEST(ssh_pick_stage_root_avoids_tmp) {
+    char root[256] = "";
+    if (sshd_pick_stage_root(root, sizeof root) == 0) {
+        T_ASSERT(strncmp(root, "/tmp", 4) != 0);
+        char parent[256]; snprintf(parent, sizeof parent, "%s", root);
+        *strrchr(parent, '/') = 0;
+        T_EQ_INT(sshd_chain_safe(parent[0] ? parent : "/"), 1);
+    }
+}

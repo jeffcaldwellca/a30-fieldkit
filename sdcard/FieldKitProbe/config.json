@@ -1,0 +1,8 @@
+{
+  "label": "Field Kit Probe",
+  "icon": "../FieldKit/icon.png",
+  "launch": "launch.sh",
+  "description": "Check screen rotation and button codes for Field Kit",
+  "devices": ["MIYOO_A30"],
+  "hideInSimpleMode": false
+}

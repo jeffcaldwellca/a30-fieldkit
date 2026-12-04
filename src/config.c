@@ -177,5 +177,7 @@ void fk_setup_env(const fk_config *c) {
         setenv("CURL_CA_BUNDLE", v, 1);
         snprintf(v, sizeof v, "%s/etc/profile", c->app_dir);
         setenv("ENV", v, 1);
+        snprintf(v, sizeof v, "%s/share/terminfo", c->app_dir);
+        setenv("TERMINFO", v, 1);
     }
 }

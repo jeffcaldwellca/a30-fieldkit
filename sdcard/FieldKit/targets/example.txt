@@ -1,0 +1,5 @@
+# One target per line: an IP, a CIDR range or a hostname. Lines starting with # are ignored.
+# Only list hosts you're authorised to test. Examples (remove the leading # to use):
+# 192.168.1.10
+# 192.168.1.0/24
+# printer.lab.local

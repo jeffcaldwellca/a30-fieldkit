@@ -1,0 +1,50 @@
+#!/bin/sh
+# Runs inside the linux/arm/v7 Alpine container with the repo mounted at /src.
+set -eu
+cd /src
+DIST=/src/dist/App
+OUT=$DIST/FieldKit
+rm -rf /src/dist
+mkdir -p "$OUT/bin" "$OUT/lib" "$OUT/libexec" "$OUT/share" /tmp/fkb/vterm
+
+echo "== fieldkit (static)"
+for f in third_party/libvterm/src/*.c; do
+    gcc -std=c99 -O2 -w -Ithird_party/libvterm/include -c "$f" -o "/tmp/fkb/vterm/$(basename "$f" .c).o"
+done
+SRC=$(ls src/*.c | grep -v platform_sdl.c)
+gcc -std=c11 -O2 -Wall -Wextra -D_DEFAULT_SOURCE -Isrc -Ithird_party/libvterm/include -static \
+    -o "$OUT/fieldkit" $SRC /tmp/fkb/vterm/*.o -lutil
+strip "$OUT/fieldkit"
+
+echo "== busybox + applet wrappers"
+cp /bin/busybox.static "$OUT/bin/busybox"
+for a in sh ash ip ping traceroute nslookup ntpd hwclock less vi top ps netstat wget nc; do
+    cat > "$OUT/bin/$a" <<WRAP
+#!/bin/sh
+exec "\$(dirname "\$0")/busybox" $a "\$@"
+WRAP
+    chmod +x "$OUT/bin/$a"
+done
+
+echo "== bundled tools"
+for t in nmap dropbear dropbearkey dbclient scp curl tmux; do
+    sh device/bundle-tool.sh "$t" "$OUT"
+done
+cp -R /usr/share/nmap "$OUT/share/nmap"
+cp /etc/ssl/certs/ca-certificates.crt "$OUT/share/ca-certificates.crt"
+mkdir -p "$OUT/share/terminfo"
+for ti in x/xterm x/xterm-256color s/screen s/screen-256color t/tmux t/tmux-256color l/linux v/vt100; do
+    for base in /etc/terminfo /usr/share/terminfo; do
+        if [ -f "$base/$ti" ]; then mkdir -p "$OUT/share/terminfo/$(dirname $ti)"; cp -L "$base/$ti" "$OUT/share/terminfo/$ti"; break; fi
+    done
+done
+
+echo "== app files"
+cp -R sdcard/FieldKit/. "$OUT/"
+rm -rf "$OUT/logs" "$OUT/state" "$OUT/home"
+mkdir -p "$OUT/logs/sessions" "$OUT/state" "$OUT/home"
+cp -R sdcard/FieldKitProbe "$DIST/FieldKitProbe"
+chmod +x "$OUT/launch.sh" "$DIST/FieldKitProbe/launch.sh"
+
+echo "== done"
+du -sh "$OUT"

@@ -1,0 +1,8 @@
+{
+  "label": "Field Kit",
+  "icon": "icon.png",
+  "launch": "launch.sh",
+  "description": "Terminal and network checks",
+  "devices": ["MIYOO_A30"],
+  "hideInSimpleMode": false
+}

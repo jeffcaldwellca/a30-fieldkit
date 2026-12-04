@@ -1,0 +1,11 @@
+# Read by the Field Kit shell (busybox ash, via ENV) for terminal and SSH sessions.
+export FK_HOME="${FK_HOME:-/mnt/SDCARD/App/FieldKit}"
+case ":$PATH:" in *":$FK_HOME/bin:"*) ;; *) export PATH="$FK_HOME/bin:$PATH" ;; esac
+export NMAPDIR="$FK_HOME/share/nmap"
+export CURL_CA_BUNDLE="$FK_HOME/share/ca-certificates.crt"
+export TERMINFO="$FK_HOME/share/terminfo"
+export HOME="$FK_HOME/home"
+export TERM="${TERM:-xterm-256color}"
+mkdir -p "$HOME" 2>/dev/null
+alias tmux='tmux -f /dev/null'
+PS1='fk:\w# '

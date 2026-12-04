@@ -1,0 +1,61 @@
+CC      ?= cc
+CFLAGS  ?= -std=c11 -Wall -Wextra -O2 -g -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
+CPPFLAGS += -Ithird_party/libvterm/include -Isrc
+BUILD   := build
+
+VTERM_SRC := $(wildcard third_party/libvterm/src/*.c)
+VTERM_OBJ := $(patsubst third_party/libvterm/src/%.c,$(BUILD)/vterm/%.o,$(VTERM_SRC))
+
+# Core sources shared by the app and the tests (no platform backend, no main).
+CORE_SRC := $(filter-out src/main.c src/platform_sdl.c src/platform_fb.c,$(wildcard src/*.c))
+CORE_OBJ := $(patsubst src/%.c,$(BUILD)/core/%.o,$(CORE_SRC))
+TEST_SRC := $(wildcard tests/*.c)
+TEST_OBJ := $(patsubst tests/%.c,$(BUILD)/tests/%.o,$(TEST_SRC))
+
+SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
+SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
+UNAME := $(shell uname)
+ifeq ($(UNAME),Darwin)
+  PLAT_SRC := src/platform_sdl.c
+  PLAT_CFLAGS := $(SDL_CFLAGS)
+  PLAT_LIBS := $(SDL_LIBS)
+else
+  PLAT_SRC := src/platform_fb.c
+endif
+LIBS := -lutil
+
+.PHONY: all mac test clean font
+all: mac
+
+$(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c99 -O2 -w -Ithird_party/libvterm/include -c $< -o $@
+$(BUILD)/libvterm.a: $(VTERM_OBJ)
+	ar rcs $@ $^
+
+$(BUILD)/core/%.o: src/%.c $(wildcard src/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
+$(BUILD)/tests/%.o: tests/%.c $(wildcard src/*.h) tests/t.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
+
+$(BUILD)/tests_bin: $(TEST_OBJ) $(CORE_OBJ) $(BUILD)/libvterm.a
+	$(CC) $(CFLAGS) -o $@ $^ $(LIBS)
+
+test: $(BUILD)/tests_bin $(BUILD)/fieldkit-if-present
+	./$(BUILD)/tests_bin $(T)
+
+# Tests that exec the app binary (log-shell) need it built first when main.c exists.
+$(BUILD)/fieldkit-if-present:
+	@if [ -f src/main.c ]; then $(MAKE) --no-print-directory mac; fi
+
+mac: $(BUILD)/fieldkit
+$(BUILD)/fieldkit: src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(PLAT_CFLAGS) -o $@ src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a $(PLAT_LIBS) $(LIBS)
+
+font:
+	python3 tools/gen_font.py third_party/spleen/spleen-8x16.bdf src/font_spleen.c
+
+clean:
+	rm -rf $(BUILD)

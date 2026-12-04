@@ -48,6 +48,7 @@ struct ui_presets {
     char last[MAX_PRESETS][16];
     long run_started;
     int found_count;
+    int unseen;            /* finished while the user was elsewhere */
     /* log viewer */
     char **vlines; int nvlines, vtop, vleft;
     char vtitle[128];
@@ -137,6 +138,14 @@ const char *uip_list_label(ui_presets *u, int i) {
     }
     return label;
 }
+
+uip_state uip_status(ui_presets *u) {
+    if (u->r) return UIP_RUNNING;
+    if (!u->unseen) return UIP_IDLE;
+    return (u->exit_code == 0 && !u->cancelled) ? UIP_DONE_OK : UIP_DONE_FAIL;
+}
+
+void uip_seen(ui_presets *u) { u->unseen = 0; }
 
 const char *uip_last_result(ui_presets *u, int i) {
     return i >= 0 && i < u->np && i < MAX_PRESETS && u->last[i][0] ? u->last[i] : NULL;
@@ -383,6 +392,7 @@ int uip_tick(ui_presets *u) {
             fclose(u->log); u->log = NULL;
             if (u->p[u->cur].save_hosts && !u->cancelled && u->exit_code == 0 && u->subnet[0]) save_hosts(u);
             u->screen = UI_DONE;
+            u->unseen = 1;
         }
     }
     int ntp = timesrc_ntp_poll();
@@ -580,6 +590,7 @@ void uip_button(ui_presets *u, fk_button b) {
         if (b == FK_BTN_B && u->screen == UI_RUNNING) { u->cancelled = 1; runner_cancel(u->r); }
         else if ((b == FK_BTN_B || b == FK_BTN_A) && u->screen == UI_DONE) u->screen = UI_LIST;
         else if (b == FK_BTN_Y && u->screen == UI_DONE && u->found_count > 0) { save_found_list(u); break; }
+        else if (b == FK_BTN_X && u->screen == UI_DONE && u->cmd[0]) { run(u); break; }   /* run again */
         else if (b == FK_BTN_UP) u->out_scroll++;
         else if (b == FK_BTN_DOWN) u->out_scroll--;
         else if (b == FK_BTN_L1) u->out_scroll += OUT_VISIBLE;
@@ -803,11 +814,11 @@ static void draw_output(ui_presets *u, fk_canvas *c, int y0) {
         y += FK_CELL_H;
     }
     if (u->screen == UI_RUNNING) hint(c, "B cancel   Up/Down/L1/R1 scroll");
-    else if (u->found_count > 0) hint(c, "Y save hosts as target list   A/B back");
+    else if (u->found_count > 0) hint(c, "Y save hosts as target list   X run again   A/B back");
     else {
         char h[300];
         const char *base = strrchr(u->log_path, '/');
-        snprintf(h, sizeof h, "A/B back   log: %s", base ? base + 1 : u->log_path);
+        snprintf(h, sizeof h, "X run again   A/B back   log: %s", base ? base + 1 : u->log_path);
         hint(c, h);
     }
 }

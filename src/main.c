@@ -198,6 +198,12 @@ static void draw_status(app *a) {
     r = draw_text_left_of(c, r, ip, ni->ip ? FK_FG : FK_DIM) - 4;
     r = draw_wifi(c, r, sys(a), ni->ip != 0);
     if (a->cfg.sessions_log) r = draw_text_left_of(c, r, "LOG", FK_DIM) - 8;
+    uip_state st = uip_status(a->ui);
+    if (st != UIP_IDLE) {
+        const char *w = st == UIP_RUNNING ? "RUN" : st == UIP_DONE_OK ? "DONE" : "FAIL";
+        uint32_t col = st == UIP_RUNNING ? FK_ACCENT : st == UIP_DONE_OK ? 0x81C784 : FK_WARN;
+        r = draw_text_left_of(c, r, w, col) - 8;
+    }
     if (sshd_running()) {
         char ssh[16];
         snprintf(ssh, sizeof ssh, "SSH %d", a->cfg.ssh_port);
@@ -220,6 +226,7 @@ static void draw_term_mode(app *a) {
 
 static void draw_presets_mode(app *a) {
     uip_draw(a->ui, a->c, STATUS_H);
+    if (uip_screen(a->ui) != UI_RUNNING) uip_seen(a->ui);   /* the result is on screen now */
 }
 
 static void render(app *a) {

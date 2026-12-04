@@ -35,6 +35,10 @@ const char *uip_last_result(ui_presets *u, int i);
 int uip_view_lines(ui_presets *u);
 const char *uip_view_line(ui_presets *u, int i);
 int uip_view_top(ui_presets *u);
+typedef enum { UIP_IDLE, UIP_RUNNING, UIP_DONE_OK, UIP_DONE_FAIL } uip_state;
+/* For the status bar: a run in progress, or a finished one not yet looked at. */
+uip_state uip_status(ui_presets *u);
+void uip_seen(ui_presets *u);
 void uip_show_message(ui_presets *u, const char *text);
 void uip_set_netinfo_for_test(ui_presets *u, const netinfo *ni);
 const netinfo *uip_netinfo(ui_presets *u);

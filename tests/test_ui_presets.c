@@ -381,3 +381,34 @@ TEST(ui_help_screen) {
     T_EQ_INT(uip_screen(u), UI_LIST);
     teardown(u);
 }
+
+TEST(ui_rerun_from_results) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo again\n");
+    run_to_done(u);
+    char first[512]; snprintf(first, sizeof first, "%s", uip_last_log(u));
+    uip_button(u, FK_BTN_X);
+    T_EQ_INT(uip_screen(u), UI_RUNNING);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    T_ASSERT(strcmp(first, uip_last_log(u)) != 0);    /* a new log */
+    teardown(u);
+}
+
+TEST(ui_background_status_for_status_bar) {
+    ui_presets *u = setup("[preset ok]\nname = Ok\ntarget = none\ncmd = sleep 0.3\n[preset bad]\nname = Bad\ntarget = none\ncmd = exit 2\n");
+    T_EQ_INT(uip_status(u), UIP_IDLE);
+    uip_button(u, FK_BTN_A); uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_status(u), UIP_RUNNING);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    T_EQ_INT(uip_status(u), UIP_DONE_OK);
+    uip_seen(u);
+    T_EQ_INT(uip_status(u), UIP_IDLE);
+    uip_button(u, FK_BTN_B); uip_button(u, FK_BTN_DOWN);
+    uip_button(u, FK_BTN_A); uip_button(u, FK_BTN_A);
+    end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    T_EQ_INT(uip_status(u), UIP_DONE_FAIL);
+    teardown(u);
+}

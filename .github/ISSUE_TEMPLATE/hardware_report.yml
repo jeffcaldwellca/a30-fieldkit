@@ -26,7 +26,7 @@ body:
         - label: NTP sync after Wi-Fi connects, and Set clock
         - label: Every preset runs; Find hosts saves hosts
         - label: Bad target list and over-/22 subnet are refused
-        - label: SSH key login on 2222 works, password refused, transcript saved
+        - label: SSH key login on 1337 works, password refused, transcript saved
         - label: No nmap or dropbear left running after exit
   - type: textarea
     id: notes

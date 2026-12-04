@@ -158,7 +158,7 @@ session logging off with `[logging] sessions = no`.
 1. Put your public key in `App/FieldKit/ssh/authorized_keys`.
 2. In Presets, choose **SSH: off** to start it. Or, from a shell:
    `fieldkit --ssh-start` / `fieldkit --ssh-stop`.
-3. Connect with `ssh -p 2222 root@<device ip>`. spruceOS's own SSH stays on port 22.
+3. Connect with `ssh -p 1337 root@<device ip>`. spruceOS's own SSH stays on port 22.
 
 `scp` (including OpenSSH 9's default SFTP mode), `sftp` and `rsync` work.
 Password logins are disabled. The server stops when you leave the app, unless
@@ -219,7 +219,7 @@ check on the A30 itself:
 - [ ] Each preset runs. Find hosts saves hosts, and they show up as single targets.
 - [ ] A target list with a bad line is refused, and a /16 network is refused for
       Find hosts.
-- [ ] SSH key login on port 2222 works, a password login is refused, and a
+- [ ] SSH key login on port 1337 works, a password login is refused, and a
       transcript is saved.
 - [ ] After exit, no `nmap` or `dropbear` is still running (`ps` over spruceOS's
       SSH), unless `keep_running = yes`.

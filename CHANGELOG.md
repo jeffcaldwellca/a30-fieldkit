@@ -24,7 +24,7 @@ verified on a physical Miyoo A30.
   variables drawn from a safe character set.
 - Find hosts results can be saved as a target list and reused for single-target
   checks.
-- Key-only SSH (dropbear, port 2222) with scp, sftp and rsync support.
+- Key-only SSH (dropbear, port 1337) with scp, sftp and rsync support.
 - Logging of every preset run and every shell session, on the device and over
   SSH, with the time source and network details in each header. On-device log
   viewer.

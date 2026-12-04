@@ -105,7 +105,7 @@ void config_defaults(fk_config *c, int is_device) {
 #endif
     copy(c->iface, sizeof c->iface, is_device ? "wlan0" : desk_iface);
     c->sessions_log = 1;
-    c->ssh_port = 2222;
+    c->ssh_port = 1337;
     copy(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org");
     copy(c->shell, sizeof c->shell, is_device ? "/bin/sh" : desk_shell);
     c->nquick = 5;

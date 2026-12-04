@@ -55,7 +55,7 @@ TEST(config_defaults_device) {
     config_defaults(&c, 1);
     T_EQ_INT(c.rotation, 270);
     T_EQ_STR(c.iface, "wlan0");
-    T_EQ_INT(c.ssh_port, 2222);
+    T_EQ_INT(c.ssh_port, 1337);
     T_EQ_INT(c.sessions_log, 1);
     T_EQ_INT(c.keycode[FK_BTN_MENU], 1);
     T_EQ_INT(c.keycode[FK_BTN_SELECT], 97);

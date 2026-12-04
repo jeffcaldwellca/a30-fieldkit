@@ -24,7 +24,7 @@ Only the latest release gets fixes.
 
 ## Design notes
 
-- SSH accepts public keys only, on port 2222, and every login runs through the
+- SSH accepts public keys only, on port 1337, and every login runs through the
   logging shell.
 - Preset values never become part of the command text: they're passed as
   environment variables and restricted to letters, digits and `. _ - /`.

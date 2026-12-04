@@ -76,7 +76,7 @@ spruceOS `spruce/scripts/platform/tina-stock/A30.cfg`: `DISPLAY_ROTATION="270"`,
 RIGHT 106, A 57, B 29, X 42, Y 56, L1 15, L2 18, R1 14, R2 20, START 28,
 SELECT 97, MENU 1. Apps are `App/<name>/config.json` (`label`, `icon`,
 `launch`, `description`, `devices`) plus a launch script. spruceOS runs its own
-Dropbear on port 22, so Field Kit's SSH uses **port 2222**. The A30 has an RTC
+Dropbear on port 22, so Field Kit's SSH uses **port 1337**. The A30 has an RTC
 (`/sys/class/rtc/rtc0`); spruceOS stops `ntpd` at boot.
 
 ## Approaches considered

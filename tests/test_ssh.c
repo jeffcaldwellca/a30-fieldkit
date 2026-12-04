@@ -88,7 +88,7 @@ TEST(logshell_records_session) {
     int fd;
     pid_t pid = forkpty(&fd, NULL, NULL, NULL);
     if (pid == 0) {
-        setenv("SSH_CLIENT", "10.9.8.7 5555 2222", 1);
+        setenv("SSH_CLIENT", "10.9.8.7 5555 1337", 1);
         unsetenv("SSH_ORIGINAL_COMMAND");
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
         _exit(127);
@@ -127,7 +127,7 @@ TEST(logshell_noninteractive_logs_command) {
     if (pid == 0) {
         int nul = open("/dev/null", 0); dup2(nul, 0);
         dup2(out[1], 1); close(out[0]); close(out[1]);
-        setenv("SSH_CLIENT", "10.1.1.1 5000 2222", 1);
+        setenv("SSH_CLIENT", "10.1.1.1 5000 1337", 1);
         setenv("SSH_ORIGINAL_COMMAND", "echo hi_$((1+1))", 1);
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
         _exit(127);
@@ -159,7 +159,7 @@ TEST(logshell_transfer_commands_pass_through_unrecorded) {
     if (pid == 0) {
         int nul = open("/dev/null", 0); dup2(nul, 0);
         dup2(out[1], 1); close(out[0]); close(out[1]);
-        setenv("SSH_CLIENT", "10.1.1.1 5000 2222", 1);
+        setenv("SSH_CLIENT", "10.1.1.1 5000 1337", 1);
         setenv("SSH_ORIGINAL_COMMAND", "scp -f /nonexistent-fieldkit-file", 1);
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
         _exit(127);
@@ -297,7 +297,7 @@ TEST(logshell_disconnect_keeps_transcript) {
     int fd;
     pid_t pid = forkpty(&fd, NULL, NULL, NULL);
     if (pid == 0) {
-        setenv("SSH_CLIENT", "10.2.2.2 5555 2222", 1);
+        setenv("SSH_CLIENT", "10.2.2.2 5555 1337", 1);
         unsetenv("SSH_ORIGINAL_COMMAND");
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
         _exit(127);
@@ -328,7 +328,7 @@ TEST(logshell_disconnect_with_hup_ignored_still_finishes) {
     int fd;
     pid_t pid = forkpty(&fd, NULL, NULL, NULL);
     if (pid == 0) {
-        setenv("SSH_CLIENT", "10.3.3.3 5555 2222", 1);
+        setenv("SSH_CLIENT", "10.3.3.3 5555 1337", 1);
         setenv("SSH_ORIGINAL_COMMAND", "trap '' HUP; echo READY; sleep 100", 1);
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
         _exit(127);
@@ -368,7 +368,7 @@ static char *run_oneoff(const char *app, const char *cmd, size_t *got) {
     if (pid == 0) {
         int nul = open("/dev/null", 0); dup2(nul, 0);
         dup2(out[1], 1); close(out[0]); close(out[1]);
-        setenv("SSH_CLIENT", "10.4.4.4 5000 2222", 1);
+        setenv("SSH_CLIENT", "10.4.4.4 5000 1337", 1);
         setenv("SSH_ORIGINAL_COMMAND", cmd, 1);
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
         _exit(127);

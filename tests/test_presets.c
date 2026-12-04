@@ -172,3 +172,16 @@ TEST(runner_does_not_block_when_stdout_closed) {
     T_EQ_INT(runner_finish(r, &secs), 0);
     T_ASSERT(worst < 300);
 }
+
+TEST(runner_child_gets_default_sigpipe) {
+    void (*old)(int) = signal(SIGPIPE, SIG_IGN);
+    FILE *log = tmpfile();
+    runner *r = runner_start("yes | head -1 >/dev/null; echo S:${PIPESTATUS[0]}", "/bin/bash", log);
+    run_to_end(r, 3000);
+    double secs;
+    runner_finish(r, &secs);
+    signal(SIGPIPE, old);
+    char *s = slurp(log);
+    T_CONTAINS(s, "S:141");
+    free(s); fclose(log);
+}

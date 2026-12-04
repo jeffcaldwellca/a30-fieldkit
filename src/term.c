@@ -72,6 +72,7 @@ term *term_open(const char *shell, int rows, int cols, FILE *transcript, char *c
     t->pid = forkpty(&t->fd, NULL, NULL, &ws);
     if (t->pid < 0) { free(t); return NULL; }
     if (t->pid == 0) {
+        signal(SIGPIPE, SIG_DFL);   /* the app ignores it; children must not inherit that */
         setenv("TERM", "xterm-256color", 1);
         for (int i = 0; envp_extra && envp_extra[i]; i++) putenv(envp_extra[i]);
         const char *base = strrchr(shell, '/');

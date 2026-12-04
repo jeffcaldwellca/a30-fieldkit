@@ -122,3 +122,15 @@ TEST(term_close_kills_background_jobs) {
     if (alive) kill(pid, SIGKILL);
     T_EQ_INT(alive, 0);
 }
+
+TEST(term_child_gets_default_sigpipe) {
+    void (*old)(int) = signal(SIGPIPE, SIG_IGN);   /* as the app does */
+    term *t = term_open("/bin/bash", 10, 60, NULL, NULL);
+    send_str(t, "yes | head -1 >/dev/null; echo S\"\":${PIPESTATUS[0]}\r");
+    char row[512];
+    int ok = wait_for(t, "S:", 3000, row, sizeof row);
+    term_close(t);
+    signal(SIGPIPE, old);
+    T_ASSERT(ok);
+    T_CONTAINS(row, "S:141");
+}

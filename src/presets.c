@@ -108,6 +108,7 @@ runner *runner_start(const char *cmd, const char *shell, FILE *log) {
     if (pid < 0) { close(p[0]); close(p[1]); return NULL; }
     if (pid == 0) {
         setpgid(0, 0);
+        signal(SIGPIPE, SIG_DFL);   /* the app ignores it; children must not inherit that */
         int nul = open("/dev/null", O_RDONLY);
         if (nul >= 0) { dup2(nul, 0); close(nul); }
         dup2(p[1], 1); dup2(p[1], 2);

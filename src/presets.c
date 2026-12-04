@@ -40,7 +40,10 @@ int presets_load(const char *path, preset *out, int max, char *err, size_t n) {
         const char *k = e[i].key, *v = e[i].value;
         if (!strcmp(k, "name")) snprintf(p->name, sizeof p->name, "%s", v);
         else if (!strcmp(k, "desc")) snprintf(p->desc, sizeof p->desc, "%s", v);
-        else if (!strcmp(k, "cmd")) snprintf(p->cmd, sizeof p->cmd, "%s", v);
+        else if (!strcmp(k, "cmd")) {
+            if (strlen(v) >= sizeof p->cmd) { snprintf(err, n, "line %d: cmd is too long (max %zu characters)", e[i].line, sizeof p->cmd - 1); rc = -1; }
+            else snprintf(p->cmd, sizeof p->cmd, "%s", v);
+        }
         else if (!strcmp(k, "save_hosts")) {
             if (ini_bool(v, &p->save_hosts)) { snprintf(err, n, "line %d: save_hosts must be yes or no", e[i].line); rc = -1; }
         } else if (!strcmp(k, "target")) {
@@ -64,25 +67,38 @@ static int append(char *out, size_t n, size_t *len, const char *s, size_t sl) {
     return 0;
 }
 
+static int is_ident(const char *p, size_t n) {
+    if (!n) return 0;
+    for (size_t i = 0; i < n; i++) if (!((p[i] >= 'a' && p[i] <= 'z') || p[i] == '_')) return 0;
+    return 1;
+}
+
 int preset_expand(const char *tmpl, const preset_vars *v, char *out, size_t n) {
     static const char *names[] = {"target", "subnet", "targets_file", "hosts_out", "iface"};
     const char *vals[] = {v->target, v->subnet, v->targets_file, v->hosts_out, v->iface};
     size_t len = 0;
+    int in_single = 0, in_double = 0;
     if (n) out[0] = 0;
     for (const char *p = tmpl; *p;) {
-        if (*p != '{') { if (append(out, n, &len, p, 1)) return -1; p++; continue; }
-        const char *close = strchr(p, '}');
-        if (!close) return -1;
+        char c = *p;
+        /* Track sh quoting so a placeholder can't land inside quotes, where our
+         * single-quoting would be defeated (e.g. "$(...)" in a file name). */
+        if (c == '\\' && !in_single && p[1]) {
+            if (append(out, n, &len, p, 2)) return -1;
+            p += 2;
+            continue;
+        }
+        if (c == '\'' && !in_double) in_single = !in_single;
+        else if (c == '"' && !in_single) in_double = !in_double;
+        const char *close = c == '{' ? strchr(p, '}') : NULL;
+        int ident = close && (p == tmpl || p[-1] != '$') && is_ident(p + 1, (size_t)(close - p - 1));
+        if (!ident) { if (append(out, n, &len, p, 1)) return -1; p++; continue; }
+        /* {lowercase_name}: must be a known placeholder (catches typos like {tagret}) */
         size_t nl = (size_t)(close - p - 1);
         int idx = -1;
         for (int i = 0; i < 5; i++) if (strlen(names[i]) == nl && !strncmp(p + 1, names[i], nl)) idx = i;
-        if (idx < 0 || !vals[idx]) return -1;
-        if (append(out, n, &len, "'", 1)) return -1;
-        for (const char *s = vals[idx]; *s; s++) {
-            if (*s == '\'') { if (append(out, n, &len, "'\\''", 4)) return -1; }
-            else if (append(out, n, &len, s, 1)) return -1;
-        }
-        if (append(out, n, &len, "'", 1)) return -1;
+        if (idx < 0 || !vals[idx] || in_single || in_double) return -1;
+        if (shell_quote_append(out, n, &len, vals[idx])) return -1;
         p = close + 1;
     }
     return 0;

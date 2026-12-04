@@ -4,7 +4,7 @@
 #include <sys/types.h>
 
 typedef enum { PT_NONE, PT_SUBNET, PT_LIST, PT_SINGLE } preset_target;
-typedef struct { char id[32], name[64], desc[160], cmd[512]; preset_target target; int save_hosts; } preset;
+typedef struct { char id[32], name[64], desc[160], cmd[4000]; preset_target target; int save_hosts; } preset;
 
 int presets_load(const char *path, preset *out, int max, char *err, size_t n);
 

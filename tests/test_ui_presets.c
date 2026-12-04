@@ -242,3 +242,22 @@ TEST(timesrc_state_shared_with_ssh_shells) {
     char c[128]; snprintf(c, sizeof c, "rm -rf '%s'", d); system(c);
     timesrc_init(0);
 }
+
+TEST(ui_confirm_shows_full_long_command) {
+    char *conf = malloc(4000);
+    strcpy(conf, "[preset long]\nname = Long\ntarget = none\ncmd = echo ");
+    size_t l = strlen(conf);
+    memset(conf + l, 'z', 1800); conf[l + 1800] = 0;
+    strcat(conf, "\n");
+    ui_presets *u = setup(conf);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    T_EQ_INT(strlen(uip_confirm_command(u)), 1805);
+    fk_canvas *c = gfx_canvas_new(FK_W, FK_H);
+    uip_draw(u, c, 16);                      /* long command renders without overflow */
+    uip_button(u, FK_BTN_DOWN);              /* and scrolls */
+    uip_draw(u, c, 16);
+    gfx_canvas_free(c);
+    free(conf);
+    teardown(u);
+}

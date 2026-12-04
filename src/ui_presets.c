@@ -29,7 +29,8 @@ struct ui_presets {
     /* current run */
     int cur;
     char subnet[64], target[256], targets_file[600], targets_desc[300], hosts_out[600];
-    char cmd[1024];
+    char cmd[8192];
+    int confirm_scroll;
     runner *r;
     FILE *log;
     char log_path[700];
@@ -114,9 +115,10 @@ static void to_confirm(ui_presets *u) {
     v.hosts_out = u->hosts_out;
     if (preset_expand(p->cmd, &v, u->cmd, sizeof u->cmd)) {
         u->cmd[0] = 0;
-        message(u, UI_LIST, "This preset's command uses a placeholder its target type doesn't provide, or is too long. Check presets.conf.");
+        message(u, UI_LIST, "This preset's command can't be built: an unknown {placeholder}, one its target type doesn't provide, one inside quotes, or a result that's too long. Check presets.conf.");
         return;
     }
+    u->confirm_scroll = 0;
     u->screen = UI_CONFIRM;
 }
 
@@ -346,6 +348,7 @@ static void move(int *sel, int *top, int n, int d, int visible) {
 }
 
 #define LIST_VISIBLE 18
+#define CMD_LINES 12   /* command lines shown on the confirm screen */
 #define OUT_VISIBLE 24
 
 static void set_time_button(ui_presets *u, fk_button b) {
@@ -387,6 +390,9 @@ void uip_button(ui_presets *u, fk_button b) {
     case UI_CONFIRM:
         if (b == FK_BTN_A || b == FK_BTN_START) run(u);
         else if (b == FK_BTN_B) u->screen = UI_LIST;
+        else if (b == FK_BTN_DOWN || b == FK_BTN_R1) u->confirm_scroll += b == FK_BTN_R1 ? CMD_LINES : 1;
+        else if (b == FK_BTN_UP || b == FK_BTN_L1) u->confirm_scroll -= b == FK_BTN_L1 ? CMD_LINES : 1;
+        if (u->confirm_scroll < 0) u->confirm_scroll = 0;
         break;
     case UI_RUNNING:
     case UI_DONE: {
@@ -411,24 +417,32 @@ void uip_button(ui_presets *u, fk_button b) {
 /* ---- drawing ---- */
 
 #define BG FK_BG
-static int wrap_text(fk_canvas *c, int x, int y, int cols, const char *s, uint32_t fg, int max_lines) {
+/* Word-wraps s at cols; draws lines [skip, skip+max_lines) and returns the total line count. */
+static int wrap_text_skip(fk_canvas *c, int x, int y, int cols, const char *s, uint32_t fg, int max_lines, int skip) {
     int lines = 0;
     size_t len = strlen(s), pos = 0;
-    while (pos < len && lines < max_lines) {
+    while (pos < len) {
         size_t take = len - pos > (size_t)cols ? (size_t)cols : len - pos;
         if (pos + take < len) {
             size_t sp = take;
             while (sp > 0 && s[pos + sp] != ' ') sp--;
             if (sp > (size_t)cols / 2) take = sp;
         }
-        char buf[256];
-        snprintf(buf, sizeof buf, "%.*s", (int)take, s + pos);
-        gfx_text(c, x, y + lines * FK_CELL_H, buf, fg, BG);
+        if (lines >= skip && lines < skip + max_lines) {
+            char buf[256];
+            snprintf(buf, sizeof buf, "%.*s", (int)take, s + pos);
+            gfx_text(c, x, y + (lines - skip) * FK_CELL_H, buf, fg, BG);
+        }
         pos += take;
         while (pos < len && s[pos] == ' ') pos++;
         lines++;
     }
     return lines;
+}
+
+static int wrap_text(fk_canvas *c, int x, int y, int cols, const char *s, uint32_t fg, int max_lines) {
+    int total = wrap_text_skip(c, x, y, cols, s, fg, max_lines, 0);
+    return total < max_lines ? total : max_lines;
 }
 
 static void draw_net_line(ui_presets *u, fk_canvas *c, int y) {
@@ -488,8 +502,20 @@ static void draw_confirm(ui_presets *u, fk_canvas *c, int y0) {
     preset *p = &u->p[u->cur];
     int y = y0 + 6;
     gfx_text(c, 8, y, p->name, FK_ACCENT, BG); y += 28;
-    gfx_text(c, 8, y, "Command:", FK_DIM, BG); y += FK_CELL_H + 2;
-    y += wrap_text(c, 24, y, 74, u->cmd, FK_FG, 6) * FK_CELL_H + 10;
+    /* The whole command, always: scroll with Up/Down (L1/R1 page) if it's long. */
+    int total = wrap_text_skip(c, 24, -1000, 74, u->cmd, FK_FG, 0, 0);
+    if (u->confirm_scroll > total - CMD_LINES) u->confirm_scroll = total > CMD_LINES ? total - CMD_LINES : 0;
+    if (total > CMD_LINES) {
+        char h[80];
+        snprintf(h, sizeof h, "Command (lines %d-%d of %d, Up/Down to scroll):", u->confirm_scroll + 1,
+                 u->confirm_scroll + CMD_LINES, total);
+        gfx_text(c, 8, y, h, FK_WARN, BG);
+    } else {
+        gfx_text(c, 8, y, "Command:", FK_DIM, BG);
+    }
+    y += FK_CELL_H + 2;
+    int shown = wrap_text_skip(c, 24, y, 74, u->cmd, FK_FG, CMD_LINES, u->confirm_scroll);
+    y += (shown < CMD_LINES ? shown : CMD_LINES) * FK_CELL_H + 10;
     if (u->targets_desc[0]) {
         gfx_text(c, 8, y, "Targets:", FK_DIM, BG); y += FK_CELL_H + 2;
         y += wrap_text(c, 24, y, 74, u->targets_desc, FK_FG, 3) * FK_CELL_H + 10;

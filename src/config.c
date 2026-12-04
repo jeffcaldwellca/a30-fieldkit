@@ -46,11 +46,11 @@ int ini_parse(const char *text, ini_entry **out, int *n, char *err, size_t errle
     while (*p) {
         const char *nl = strchr(p, '\n');
         size_t len = nl ? (size_t)(nl - p) : strlen(p);
-        char line[1024];
-        if (len >= sizeof line) len = sizeof line - 1;
+        char line[8192];
+        lineno++;
+        if (len >= sizeof line) { snprintf(err, errlen, "line %d: line is too long", lineno); free(e); return -1; }
         memcpy(line, p, len); line[len] = 0;
         p = nl ? nl + 1 : p + strlen(p);
-        lineno++;
         trim(line);
         if (!line[0] || line[0] == '#' || line[0] == ';') continue;
         if (line[0] == '[') {
@@ -68,7 +68,10 @@ int ini_parse(const char *text, ini_entry **out, int *n, char *err, size_t errle
         ini_entry *it = &e[cnt++];
         copy(it->section, sizeof it->section, section);
         copy(it->key, sizeof it->key, line); trim(it->key);
-        copy(it->value, sizeof it->value, eq + 1); trim(it->value);
+        char *val = eq + 1;
+        while (isspace((unsigned char)*val)) val++;
+        if (strlen(val) >= sizeof it->value) { snprintf(err, errlen, "line %d: value is too long", lineno); free(e); return -1; }
+        copy(it->value, sizeof it->value, val); trim(it->value);
         it->line = lineno;
     }
     *out = e; *n = cnt;
@@ -128,7 +131,8 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
             bad = to_int(v, &iv) || (iv != 0 && iv != 90 && iv != 180 && iv != 270);
             if (!bad) c->rotation = iv;
         } else if (!strcmp(s, "network") && !strcmp(k, "interface")) {
-            copy(c->iface, sizeof c->iface, v);
+            bad = strlen(v) >= sizeof c->iface;
+            if (!bad) copy(c->iface, sizeof c->iface, v);
         } else if (!strcmp(s, "logging") && !strcmp(k, "sessions")) {
             bad = ini_bool(v, &c->sessions_log);
         } else if (!strcmp(s, "ssh") && !strcmp(k, "port")) {
@@ -137,11 +141,13 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
         } else if (!strcmp(s, "ssh") && !strcmp(k, "keep_running")) {
             bad = ini_bool(v, &c->ssh_keep_running);
         } else if (!strcmp(s, "time") && !strcmp(k, "ntp_server")) {
-            copy(c->ntp_server, sizeof c->ntp_server, v);
+            bad = strlen(v) >= sizeof c->ntp_server;
+            if (!bad) copy(c->ntp_server, sizeof c->ntp_server, v);
         } else if (!strcmp(s, "terminal") && !strcmp(k, "shell")) {
-            copy(c->shell, sizeof c->shell, v);
+            bad = strlen(v) >= sizeof c->shell;
+            if (!bad) copy(c->shell, sizeof c->shell, v);
         } else if (!strcmp(s, "quick")) {
-            bad = to_int(k, &iv) || iv < 1 || iv > FK_MAX_QUICK;
+            bad = to_int(k, &iv) || iv < 1 || iv > FK_MAX_QUICK || strlen(v) >= sizeof c->quick[0];
             if (!bad) {
                 copy(c->quick[iv - 1], sizeof c->quick[0], v);
                 if (iv > c->nquick) c->nquick = iv;
@@ -153,7 +159,7 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
             bad = ini_bool(v, &c->grab_input);
         }
         if (bad) {
-            snprintf(err, errlen, "%s line %d: bad value '%s' for %s", path, e[i].line, v, k);
+            snprintf(err, errlen, "%s line %d: bad value '%.60s' for %s", path, e[i].line, v, k);
             rc = -1;
         }
     }

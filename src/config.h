@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include "fk.h"
 
-typedef struct { char section[64], key[64], value[512]; int line; } ini_entry;
+typedef struct { char section[64], key[64], value[4096]; int line; } ini_entry;
 
 /* Parses INI text. Sections may carry a name: "[preset x]" -> section "preset x".
  * Lines starting with '#' or ';' are comments. Caller frees *out. */

@@ -207,3 +207,44 @@ TEST(runner_unterminated_osc_does_not_swallow_output) {
     T_CONTAINS(s, "AFTER-OSC\n");
     free(s); fclose(log);
 }
+
+TEST(expand_leaves_non_placeholder_braces) {
+    preset_vars v = {.target = "h"};
+    char out[256];
+    T_EQ_INT(preset_expand("curl -sI {target} | awk '{print $1}' ${HOME} {} x{ y }", &v, out, sizeof out), 0);
+    T_EQ_STR(out, "curl -sI 'h' | awk '{print $1}' ${HOME} {} x{ y }");
+}
+
+TEST(expand_rejects_unknown_identifier_placeholder) {
+    preset_vars v = {.target = "h"};
+    char out[256];
+    T_ASSERT(preset_expand("ping {tagret}", &v, out, sizeof out) != 0);
+}
+
+TEST(expand_rejects_placeholder_inside_quotes) {
+    preset_vars v = {.target = "h"};
+    char out[256];
+    T_ASSERT(preset_expand("echo \"{target}\"", &v, out, sizeof out) != 0);
+    T_ASSERT(preset_expand("echo 'x {target}'", &v, out, sizeof out) != 0);
+    T_EQ_INT(preset_expand("echo \"a\" {target} 'b'", &v, out, sizeof out), 0);
+}
+
+TEST(presets_long_cmd_kept_and_too_long_rejected) {
+    const char *path = "/tmp/fk_presets_long.conf";
+    char *big = malloc(6000);
+    strcpy(big, "[preset a]\nname = A\ntarget = none\ncmd = echo ");
+    size_t l = strlen(big);
+    memset(big + l, 'x', 1800); big[l + 1800] = 0;
+    strcat(big, "\n");
+    FILE *f = fopen(path, "w"); fputs(big, f); fclose(f);
+    preset p[2]; char err[200] = "";
+    T_EQ_INT(presets_load(path, p, 2, err, sizeof err), 1);
+    T_EQ_INT(strlen(p[0].cmd), 1805);
+    big[l] = 0;
+    memset(big + l, 'y', 5000); big[l + 5000] = 0;
+    f = fopen(path, "w"); fputs(big, f); fclose(f);
+    T_EQ_INT(presets_load(path, p, 2, err, sizeof err), -1);
+    T_CONTAINS(err, "too long");
+    free(big);
+    unlink(path);
+}

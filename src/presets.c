@@ -2,6 +2,12 @@
 #include "config.h"
 #include "transcript.h"
 #include <errno.h>
+#include <sys/ioctl.h>
+#ifdef __APPLE__
+#include <util.h>
+#else
+#include <pty.h>
+#endif
 #include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -146,28 +152,25 @@ struct runner {
     int osc_len;
 };
 
+/* Commands run on their own pty (40x120), so tools line-buffer and show progress
+ * live like in a terminal; the pty also makes the command a session leader whose
+ * process group can be signalled as a whole. */
 runner *runner_start(const char *cmd, const char *shell, FILE *log, char *const env[]) {
-    int p[2];
-    if (pipe(p)) return NULL;
-    pid_t pid = fork();
-    if (pid < 0) { close(p[0]); close(p[1]); return NULL; }
+    int fd;
+    struct winsize ws = {40, 120, 0, 0};
+    pid_t pid = forkpty(&fd, NULL, NULL, &ws);
+    if (pid < 0) return NULL;
     if (pid == 0) {
-        setpgid(0, 0);
         signal(SIGPIPE, SIG_DFL);   /* the app ignores it; children must not inherit that */
-        int nul = open("/dev/null", O_RDONLY);
-        if (nul >= 0) { dup2(nul, 0); close(nul); }
-        dup2(p[1], 1); dup2(p[1], 2);
-        close(p[0]); close(p[1]);
+        setenv("TERM", "dumb", 1);  /* plain output: no colour or cursor tricks in logs */
         for (int i = 0; env && env[i]; i++) putenv(env[i]);
         execl(shell, "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
-    setpgid(pid, pid);
-    close(p[1]);
-    fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL) | O_NONBLOCK);
-    fcntl(p[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
     runner *r = calloc(1, sizeof *r);
-    r->pid = pid; r->fd = p[0]; r->log = log; r->start = ms_now();
+    r->pid = pid; r->fd = fd; r->log = log; r->start = ms_now();
     return r;
 }
 
@@ -204,7 +207,9 @@ static void feed(runner *r, const char *b, size_t n, runner_line_fn cb, void *us
             break;
         }
         if (r->pending_cr) {
-            /* \r\n is a newline; a bare \r starts the line over (progress output) */
+            /* \r\n (or \r\r\n, as a pty turns "\r" + "\n" into) is a newline; a \r
+             * followed by text starts the line over (progress output). */
+            if (c == '\r') continue;
             r->pending_cr = 0;
             if (c != '\n') r->len = 0;
         }
@@ -225,7 +230,7 @@ int runner_pump(runner *r, runner_line_fn cb, void *user) {
         ssize_t n = read(r->fd, buf, sizeof buf);
         if (n > 0) { feed(r, buf, (size_t)n, cb, user); total += (size_t)n; continue; }
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
-        /* EOF: every writer closed the pipe (the command may still be running). */
+        /* EOF (0, or EIO on a pty): nothing holds the terminal open any more. */
         if (r->len) emit(r, cb, user);
         r->eof = 1;
     }
@@ -253,9 +258,14 @@ void runner_cancel(runner *r) {
 int runner_finish(runner *r, double *secs) {
     if (!r->done) {
         if (!r->cancelled) runner_cancel(r);
+        char buf[8192];
         for (;;) {
             if (waitpid(r->pid, &r->status, WNOHANG) == r->pid) break;
             if (ms_now() - r->cancel_at >= 1000) kill(-r->pid, SIGKILL);
+            /* Keep reading: an exiting process waits for its pty output to drain. */
+            ssize_t n;
+            while ((n = read(r->fd, buf, sizeof buf)) > 0)
+                if (!r->cancelled) feed(r, buf, (size_t)n, NULL, NULL);
             usleep(10000);
         }
         if (r->len) emit(r, NULL, NULL);

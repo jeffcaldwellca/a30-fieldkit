@@ -303,3 +303,14 @@ TEST(expand_value_with_spaces_stays_one_word) {
     T_CONTAINS(out, "ARG[a b  c]\n");
     free(out);
 }
+
+TEST(runner_commands_see_a_terminal) {
+    FILE *log = tmpfile();
+    runner *r = runner_start("[ -t 1 ] && echo STDOUT-IS-TTY; stty size", "/bin/sh", log, NULL);
+    run_to_end(r, 3000);
+    double secs; runner_finish(r, &secs);
+    char *s = slurp(log);
+    T_CONTAINS(s, "STDOUT-IS-TTY\n");
+    T_CONTAINS(s, "40 120\n");
+    free(s); fclose(log);
+}

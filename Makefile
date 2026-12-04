@@ -29,7 +29,7 @@ else
 endif
 LIBS := -lutil
 
-.PHONY: all mac desktop test clean font asan device dist ubsan-arm check-dist sources release
+.PHONY: all mac desktop test clean font asan device dist ubsan-arm check-dist check-extra sources release
 all: mac
 
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
@@ -92,6 +92,11 @@ ubsan-arm:
 # Runs every bundled command once in a glibc ARMv7 container laid out like the SD card.
 check-dist:
 	docker run --rm --platform linux/arm/v7 --pids-limit 256 -v "$(CURDIR)/dist":/mnt/SDCARD -v "$(CURDIR)/device":/d debian:bookworm-slim sh /d/check-dist.sh
+
+# Functional checks: python3, git, tcpdump, socat, ssh and the Alpine
+# environment (needs --privileged for loop mounts, and network access).
+check-extra:
+	docker run --rm --platform linux/arm/v7 --privileged -v "$(CURDIR)/dist":/mnt/SDCARD -v "$(CURDIR)/device":/d debian:bookworm-slim sh /d/check-extra.sh
 
 # Corresponding source for the bundled GPL/LGPL/NPSL packages -> dist/sources/
 sources:

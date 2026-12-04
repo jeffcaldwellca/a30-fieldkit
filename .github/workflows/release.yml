@@ -31,6 +31,8 @@ jobs:
         run: make dist
       - name: Run every bundled command on ARMv7
         run: make check-dist
+      - name: Functional checks (python3, git, tcpdump, ssh, alpine)
+        run: make check-extra
       - name: Collect corresponding source
         run: make sources
       - name: Package

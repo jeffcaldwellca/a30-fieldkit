@@ -10,9 +10,9 @@ A pocket terminal and network checker for the **Miyoo A30** handheld running
 
 One app, two modes:
 
-- **Terminal**: a full shell (colours, `vi`, `less`, `top`, `tmux`) with an
-  on-screen keyboard driven by the A30's buttons, plus key-only SSH from a laptop
-  or phone.
+- **Terminal**: a full shell (colours, `vi`, `less`, `top`, `tmux`, `python3`,
+  `git`) with an on-screen keyboard driven by the A30's buttons, key-only SSH from
+  a laptop or phone, and a full Alpine Linux with `apk` one command away.
 - **Presets**: one-button network checks against the network you're on or a
   target list you wrote in advance. Each one shows the exact command and asks
   before running.
@@ -168,6 +168,29 @@ Dropbear refuses keys in any folder that is group- or world-writable, all the wa
 up to `/`. Field Kit therefore copies them to `/run/fieldkit/keys` (or
 `/var/run`, or `/dev`), because the SD card reports every file as writable.
 
+## More software
+
+**Bundled.** Besides about 80 busybox commands, the terminal has `nmap`, `curl`,
+`tmux`, `rsync`, `ssh` (dropbear's client), `scp`, `python3` (3.12 with its
+standard library), `git`, `tcpdump`, `socat` and `mke2fs`. Pure-Python packages
+can be added with `python3 -m ensurepip` and then `python3 -m pip install <pkg>`.
+
+**Anything else: `alpine`.** The A30 has no package manager, so Field Kit can
+keep a full Alpine Linux system in one image file on the SD card, with `apk`:
+
+```sh
+alpine setup        # once, on Wi-Fi: downloads Alpine's 3 MB base system and
+                    # creates App/FieldKit/alpine/alpine.img (2 GB; alpine setup 4000 for more)
+alpine              # a shell inside Alpine; "exit" comes back
+alpine apk add htop iperf3 bind-tools   # or run one command inside
+alpine status | alpine umount | alpine remove
+```
+
+The SD card is visible inside at `/mnt/SDCARD`, and sessions are logged like any
+other terminal session. The base system's checksum is pinned in each Field Kit
+build and checked before it's unpacked. This needs the A30's kernel to support
+loop devices and ext4 (or ext2); `alpine setup` checks and says so if not.
+
 ## Build
 
 Requirements: a C compiler, `make` and SDL2 (`brew install sdl2` on macOS,
@@ -182,6 +205,7 @@ make ubsan-arm # the same on 32-bit ARMv7 with signed-overflow trapping (Docker)
 make desktop   # desktop build (SDL2): ./build/fieldkit --app-dir sdcard/FieldKit
 make dist      # device build -> dist/App/FieldKit, dist/App/FieldKitProbe
 make check-dist  # run every bundled command once in an ARMv7 container
+make check-extra # functional checks: python3, git, tcpdump, ssh, alpine
 make sources     # source for the bundled GPL/LGPL/NPSL packages -> dist/sources
 make release     # zip, source tarball and SHA256SUMS in dist/ (after dist and sources)
 ```
@@ -195,9 +219,17 @@ switch to typing directly. Debug flags: `--presets`, `--press a,down,a`,
 - `fieldkit` is a static ARMv7 binary.
 - `bin/busybox` plus about 80 command wrappers (`sh`, `ip`, `ping`, `grep`, `awk`,
   `tar`, `nc`, `whois` and more). Anything else busybox has is `busybox <name>`.
-- nmap, curl, tmux, rsync, dropbear and sftp-server are Alpine binaries run through the bundled musl
-  loader (`lib/ld-musl-armhf.so.1`), via wrapper scripts in `bin/`, so nothing
-  depends on the A30's own libc.
+- nmap, curl, tmux, rsync, dropbear, sftp-server, tcpdump, socat and mke2fs are
+  Alpine binaries run through the bundled musl loader (`lib/ld-musl-armhf.so.1`),
+  via wrapper scripts in `bin/`, so nothing depends on the A30's own libc.
+- python3 and git re-run their own programs, so instead their files carry the
+  loader's absolute path on the card (`/mnt/SDCARD/App/FieldKit/lib/...`) and
+  find their libraries relative to themselves. The app must stay in
+  `App/FieldKit` for them to work.
+- `make check-extra` exercises python3 (including `ssl`, `sqlite3` and
+  subprocesses), git (local and https), tcpdump, socat, ssh against a local
+  SSH server, and the whole `alpine` cycle, in a glibc ARMv7 container with
+  no musl on the system, like the A30.
 
 The vendored libvterm 0.3.3 carries four memory-safety fixes. They're marked
 `FieldKit patch`, and `tests/test_vterm_hostile.c` covers each one. Re-apply them
@@ -223,6 +255,9 @@ check on the A30 itself:
       transcript is saved.
 - [ ] After exit, no `nmap` or `dropbear` is still running (`ps` over spruceOS's
       SSH), unless `keep_running = yes`.
+- [ ] `python3`, `git clone https://...` and `tcpdump -i wlan0 -c 5` work.
+- [ ] `alpine setup` creates the image (or explains what the kernel lacks), and
+      `alpine apk add htop` then `alpine htop` work.
 
 ## Project layout
 

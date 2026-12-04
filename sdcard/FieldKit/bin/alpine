@@ -1,0 +1,128 @@
+#!/bin/sh
+# alpine: a full Alpine Linux (armv7) system with apk, kept in one image file on
+# the SD card and entered with chroot. The first run downloads Alpine's 3 MB base
+# system (Wi-Fi needed) and checks it against the checksum pinned at build time.
+#
+#   alpine                  open a shell inside
+#   alpine CMD [ARGS...]    run one command inside, e.g. alpine apk add python3
+#   alpine setup [MB]       create the image (default 2048 MB, 256 to 4000)
+#   alpine status           show whether it exists, is mounted, and free space
+#   alpine umount           unmount it (it stays mounted between sessions)
+#   alpine remove           unmount and delete the image
+set -u
+D="$(cd "${0%/*}/.." && pwd)"
+DIR="${FK_ALPINE_DIR:-$D/alpine}"
+IMG="$DIR/alpine.img"
+MNT="${FK_ALPINE_MNT:-/run/fieldkit/alpine}"
+PIN="$D/share/alpine-rootfs.txt"
+
+die() { echo "alpine: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "this needs root"; }
+mounted() { mountpoint -q "$1" 2>/dev/null; }
+fs_type() {
+    for t in ext4 ext2; do
+        grep -qw "$t" /proc/filesystems && { echo "$t"; return; }
+    done
+}
+
+mount_image() {
+    mkdir -p "$MNT" || die "can't create $MNT"
+    mounted "$MNT" || mount -o loop "$IMG" "$MNT" || die "could not mount $IMG"
+}
+
+bind_all() {
+    mounted "$MNT/proc" || mount -t proc proc "$MNT/proc"
+    mounted "$MNT/sys" || mount -t sysfs sysfs "$MNT/sys"
+    mounted "$MNT/dev" || mount -o bind /dev "$MNT/dev"
+    mounted "$MNT/dev/pts" || mount -o bind /dev/pts "$MNT/dev/pts"
+    if [ -d /mnt/SDCARD ]; then
+        mkdir -p "$MNT/mnt/SDCARD"
+        mounted "$MNT/mnt/SDCARD" || mount -o bind /mnt/SDCARD "$MNT/mnt/SDCARD"
+    fi
+    # The network may have changed since the last session.
+    cp /etc/resolv.conf "$MNT/etc/resolv.conf" 2>/dev/null || true
+}
+
+umount_all() {
+    mounted "$MNT" || return 0
+    for b in mnt/SDCARD dev/pts dev sys proc; do
+        mounted "$MNT/$b" && { umount "$MNT/$b" 2>/dev/null || umount -l "$MNT/$b"; }
+    done
+    umount "$MNT" 2>/dev/null || umount -l "$MNT" || die "could not unmount $MNT (still in use?)"
+}
+
+setup() {
+    need_root
+    [ -f "$IMG" ] && die "already set up ($IMG). 'alpine remove' deletes it."
+    size=${1:-2048}
+    case "$size" in ''|*[!0-9]*) die "size must be a number of MB" ;; esac
+    [ "$size" -ge 256 ] && [ "$size" -le 4000 ] || die "size must be 256 to 4000 MB (FAT32 limit)"
+    t=$(fs_type)
+    [ -n "$t" ] || { modprobe ext4 2>/dev/null; t=$(fs_type); }
+    [ -n "$t" ] || die "this kernel can't mount ext2/ext4 images"
+    [ -e /dev/loop-control ] || [ -e /dev/loop0 ] || die "this kernel has no loop devices (/dev/loop*)"
+    [ -f "$PIN" ] || die "missing $PIN"
+    url=$(sed -n 's/^url=//p' "$PIN"); sum=$(sed -n 's/^sha256=//p' "$PIN")
+    branch=$(sed -n 's/^branch=//p' "$PIN")
+    mkdir -p "$DIR" || die "can't create $DIR"
+    free=$(df -m "$DIR" | awk 'NR == 2 { print $4 }')
+    [ -n "$free" ] && [ "$free" -lt $((size + 64)) ] && die "only ${free} MB free on the card"
+
+    tgz="$DIR/rootfs.tar.gz"
+    echo "Downloading ${url##*/}"
+    curl -fL --retry 2 --cacert "$D/share/ca-certificates.crt" -o "$tgz" "$url" || { rm -f "$tgz"; die "download failed (is Wi-Fi up?)"; }
+    echo "$sum  $tgz" | sha256sum -c -s || { rm -f "$tgz"; die "checksum mismatch, download discarded"; }
+
+    echo "Creating a ${size} MB $t image. This takes a few minutes on an SD card..."
+    dd if=/dev/zero of="$IMG.part" bs=1M count="$size" 2>/dev/null || { rm -f "$IMG.part" "$tgz"; die "could not write the image"; }
+    mke2fs -q -F -t "$t" -L alpine "$IMG.part" || { rm -f "$IMG.part" "$tgz"; die "mke2fs failed"; }
+    mv "$IMG.part" "$IMG"
+    mount_image
+    tar -xzf "$tgz" -C "$MNT" || die "could not unpack the base system"
+    rm -f "$tgz"
+    printf 'https://dl-cdn.alpinelinux.org/alpine/%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/%s/community\n' \
+        "$branch" "$branch" > "$MNT/etc/apk/repositories"
+    cat > "$MNT/etc/profile.d/fieldkit.sh" <<'EOF'
+PS1='alpine:\w# '
+export PAGER=less
+EOF
+    echo "Done. Run 'alpine' for a shell, then e.g. 'apk add python3'. 'exit' returns to Field Kit."
+}
+
+status() {
+    if [ ! -f "$IMG" ]; then echo "not set up (run: alpine setup)"; return; fi
+    echo "image: $IMG ($(du -m "$IMG" | cut -f1) MB)"
+    if mounted "$MNT"; then
+        echo "mounted at $MNT"
+        df -h "$MNT" | awk 'NR == 2 { print "used " $3 " of " $2 ", " $4 " free" }'
+    else
+        echo "not mounted"
+    fi
+}
+
+enter() {
+    need_root
+    [ -f "$IMG" ] || { echo "No Alpine image yet. Run: alpine setup [MB]  (needs Wi-Fi)"; exit 1; }
+    mount_image
+    bind_all
+    [ $# -gt 0 ] || set -- /bin/sh -l
+    exec env -i TERM="${TERM:-xterm-256color}" HOME=/root LANG=C.UTF-8 \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        chroot "$MNT" "$@"
+}
+
+case "${1:-}" in
+    setup) shift; setup "$@" ;;
+    status) status ;;
+    umount|unmount) need_root; umount_all && echo "unmounted" ;;
+    remove)
+        need_root
+        [ -f "$IMG" ] || die "nothing to remove"
+        printf 'Delete %s and everything installed in it? Type yes: ' "$IMG"
+        read -r answer
+        [ "$answer" = yes ] || die "kept"
+        umount_all
+        rm -f "$IMG" && echo "removed" ;;
+    -h|--help|help) sed -n '2,13s/^# \{0,1\}//p' "$0" ;;
+    *) enter "$@" ;;
+esac

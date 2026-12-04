@@ -10,12 +10,16 @@ for w in "$B"/*; do
     case "$name" in
         busybox) args="--help" ;;
         sh|ash) args="-c true" ;;
-        dropbear|dropbearkey|dbclient|sftp-server|scp) args="-h" ;;
-        tmux) args="-V" ;;
+        dropbear|dropbearkey|dbclient|ssh|sftp-server|scp|socat) args="-h" ;;
+        tmux|tcpdump) args="--version" ;;
+        git) args="--version" ;;
+        # git's server commands: "not a git repository" (exit 128) means they ran.
+        git-*) args="/nonexistent-repo" ;;
         *) args="--help" ;;
     esac
     timeout 20 "$w" $args >/dev/null 2>&1 </dev/null
     rc=$?
+    case "$name" in git-*) [ $rc -eq 128 ] && rc=0 ;; esac
     if [ $rc -eq 124 ] || [ $rc -eq 126 ] || [ $rc -eq 127 ] || [ $rc -ge 128 ]; then
         echo "FAIL $name (rc=$rc)"; fail=1
     fi

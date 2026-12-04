@@ -13,7 +13,7 @@ and open an issue with the results, including your spruceOS version and
    (macOS or Linux, with SDL2 installed; see the README's Build section).
 3. If you touch terminal parsing or `third_party/libvterm`, also run `make asan`
    and `make ubsan-arm`.
-4. If you touch `device/` or the bundled tools, run `make dist check-dist`.
+4. If you touch `device/` or the bundled tools, run `make dist check-dist check-extra`.
 5. Add a line to `CHANGELOG.md` under Unreleased.
 
 New presets are welcome if they stay inside the project's scope: checks against

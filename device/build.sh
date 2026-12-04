@@ -37,9 +37,25 @@ done
 echo "== bundled tools"
 export FK_BUNDLED_LIST=/tmp/fkb/bundled
 echo /bin/busybox.static > "$FK_BUNDLED_LIST"
-for t in nmap dropbear dropbearkey dbclient scp curl tmux rsync /usr/lib/ssh/sftp-server; do
+for t in nmap dropbear dropbearkey dbclient scp curl tmux rsync /usr/lib/ssh/sftp-server \
+         tcpdump socat mke2fs; do
     sh device/bundle-tool.sh "$t" "$OUT"
 done
+# curl finds the bundled CA certificates even outside Field Kit's shell profile.
+sed -i 's#^exec #export CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-$D/share/ca-certificates.crt}"\nexec #' "$OUT/bin/curl"
+# OpenSSH-style name for dropbear's client (git and habit both expect "ssh").
+printf '#!/bin/sh\nexec "${0%%/*}/dbclient" "$@"\n' > "$OUT/bin/ssh"; chmod +x "$OUT/bin/ssh"
+sh device/bundle-direct.sh "$OUT"
+
+echo "== Alpine base system pin (downloaded on the device by bin/alpine)"
+AV=$(. /etc/os-release && echo "$VERSION_ID" | cut -d. -f1,2)
+REL=https://dl-cdn.alpinelinux.org/alpine/v$AV/releases/armv7
+YAML=$(wget -qO- "$REL/latest-releases.yaml")
+FILE=$(echo "$YAML" | awk '/flavor: alpine-minirootfs/{f=1} f && /file:/{print $2; exit}')
+SUM=$(echo "$YAML" | awk '/flavor: alpine-minirootfs/{f=1} f && /sha256:/{print $2; exit}')
+[ -n "$FILE" ] && [ -n "$SUM" ] || { echo "could not read $REL/latest-releases.yaml"; exit 1; }
+printf 'branch=v%s\nurl=%s/%s\nsha256=%s\n' "$AV" "$REL" "$FILE" "$SUM" > "$OUT/share/alpine-rootfs.txt"
+cat "$OUT/share/alpine-rootfs.txt"
 cp -R /usr/share/nmap "$OUT/share/nmap"
 echo /usr/share/nmap/nmap-services >> "$FK_BUNDLED_LIST"
 echo /usr/share/nmap/nselib/afp.lua >> "$FK_BUNDLED_LIST"

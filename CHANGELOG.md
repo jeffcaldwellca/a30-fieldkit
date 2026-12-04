@@ -35,7 +35,13 @@ verified on a physical Miyoo A30.
 - Desktop build (SDL2) for macOS and Linux, with the test suite running on
   macOS, Linux/glibc and Linux/musl in CI.
 - Device build: static ARMv7 binary plus busybox, nmap, curl, tmux, rsync,
-  dropbear and sftp-server bundled with their own musl loader.
+  dropbear, sftp-server, python3, git, tcpdump, socat and mke2fs, bundled with
+  their own musl loader.
+- `alpine`: a full Alpine Linux system with `apk`, kept in an image file on the SD
+  card and entered with chroot. Created on the device from Alpine's base system,
+  whose checksum is pinned in each build.
+- `ssh` command (dropbear's client), and git server commands so repositories on
+  the device can be cloned over SSH.
 
 ### Security
 - Four memory-safety fixes to the vendored libvterm 0.3.3 (CSI argument

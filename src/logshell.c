@@ -60,11 +60,32 @@ static long ms_now(void) {
     return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* Only the exact server-side forms the transfer clients send, with nothing a shell
+ * could treat as a second command: anything else is a normal, recorded command. */
 int logshell_is_transfer(const char *cmd) {
+    for (const char *p = cmd; *p; p++)
+        if (strchr(";&|`$<>()\\\n\r", *p)) return 0;
     while (*cmd == ' ') cmd++;
-    if (!strncmp(cmd, "scp ", 4) || !strncmp(cmd, "rsync ", 6) || !strcmp(cmd, "internal-sftp")) return 1;
-    const char *sp = strstr(cmd, "sftp-server");
-    return sp && (sp[11] == 0 || sp[11] == ' ');
+    char first[256];
+    size_t fl = strcspn(cmd, " ");
+    if (fl >= sizeof first) return 0;
+    memcpy(first, cmd, fl);
+    first[fl] = 0;
+    const char *base = strrchr(first, '/');
+    base = base ? base + 1 : first;
+    if (!strcmp(base, "sftp-server") || !strcmp(cmd, "internal-sftp")) return 1;
+    if (!strcmp(first, "rsync")) return strncmp(cmd + fl, " --server ", 10) == 0;
+    if (!strcmp(first, "scp")) {
+        /* server mode: -t (sink) or -f (source) among the options */
+        for (const char *p = cmd + fl; *p;) {
+            while (*p == ' ') p++;
+            size_t wl = strcspn(p, " ");
+            if (wl >= 2 && p[0] == '-' && p[1] != '-' && (memchr(p, 't', wl) || memchr(p, 'f', wl))) return 1;
+            if (wl == 0 || p[0] != '-') break;
+            p += wl;
+        }
+    }
+    return 0;
 }
 
 static void iso_now(char *out, size_t n) {
@@ -77,11 +98,13 @@ static void iso_now(char *out, size_t n) {
 static int run_transfer(const fk_config *cfg, const char *cmd, const char *dir, const char *ip) {
     char path[800], iso[40];
     snprintf(path, sizeof path, "%s/ssh-commands.log", dir);
-    int afd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int afd = cfg->sessions_log ? open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644) : -1;
     FILE *f = afd >= 0 ? fdopen(afd, "a") : NULL;
     if (f) {
         iso_now(iso, sizeof iso);
-        fprintf(f, "%s ssh %s command: %s (file transfer, data not recorded)\n", iso, ip, cmd);
+        fprintf(f, "%s ssh %s command: ", iso, ip);
+        put_escaped(f, cmd);
+        fprintf(f, " (file transfer, data not recorded)\n");
         fclose(f);
     }
     if (strstr(cmd, "sftp-server") || !strcmp(cmd, "internal-sftp")) {
@@ -95,6 +118,17 @@ static int run_transfer(const fk_config *cfg, const char *cmd, const char *dir, 
     execl(cfg->shell, "sh", "-c", cmd, (char *)NULL);
     perror("fieldkit: exec");
     return 127;
+}
+
+#define RECORD_MAX 2000000   /* bytes of one-off command output kept in its log */
+
+static void record(FILE *log, const char *b, size_t n, size_t *recorded, size_t *skipped) {
+    if (!log) return;
+    size_t keep = *recorded < RECORD_MAX ? RECORD_MAX - *recorded : 0;
+    if (keep > n) keep = n;
+    if (keep) fwrite(b, 1, keep, log);
+    *recorded += keep;
+    *skipped += n - keep;
 }
 
 /* `ssh host 'cmd'`: run it with stdout/stderr relayed to the client and recorded. */
@@ -131,28 +165,47 @@ static int run_recorded_command(const fk_config *cfg, const char *cmd, const cha
     catch_signal(SIGPIPE, on_gone);
     long start = ms_now();
     int open_o = 1, open_e = 1, disconnected = 0;
+    size_t recorded = 0, skipped = 0;
     char buf[8192];
     while (open_o || open_e) {
         if (gone) { disconnected = 1; break; }
-        struct pollfd p[2] = {{open_o ? po[0] : -1, POLLIN, 0}, {open_e ? pe[0] : -1, POLLIN, 0}};
-        if (poll(p, 2, 500) < 0 && errno != EINTR) break;
+        /* fd 1 with no events: poll still reports POLLERR/POLLHUP if the client is gone */
+        struct pollfd p[3] = {{open_o ? po[0] : -1, POLLIN, 0}, {open_e ? pe[0] : -1, POLLIN, 0}, {1, 0, 0}};
+        if (poll(p, 3, 500) < 0 && errno != EINTR) break;
+        if (p[2].revents & (POLLERR | POLLHUP)) { disconnected = 1; break; }
         for (int i = 0; i < 2; i++) {
             if (!(p[i].revents & (POLLIN | POLLHUP))) continue;
             ssize_t n = read(i ? pe[0] : po[0], buf, sizeof buf);
             if (n <= 0) { if (i) open_e = 0; else open_o = 0; continue; }
-            if (log) fwrite(buf, 1, (size_t)n, log);
+            record(log, buf, (size_t)n, &recorded, &skipped);
             if (write_all(i ? 2 : 1, buf, (size_t)n)) disconnected = 1;
         }
         if (disconnected) break;
     }
     int status = 0;
     if (disconnected) {
+        /* Hang up the command; keep recording what it prints for up to 1 s. */
         kill(-pid, SIGHUP);
+        fcntl(po[0], F_SETFL, O_NONBLOCK);
+        fcntl(pe[0], F_SETFL, O_NONBLOCK);
         long end = ms_now() + 1000;
-        while (ms_now() < end && !child_exited(pid)) usleep(20000);
-        kill(-pid, SIGKILL);
+        while (ms_now() < end && !child_exited(pid)) {
+            ssize_t n;
+            while ((n = read(po[0], buf, sizeof buf)) > 0) record(log, buf, (size_t)n, &recorded, &skipped);
+            while ((n = read(pe[0], buf, sizeof buf)) > 0) record(log, buf, (size_t)n, &recorded, &skipped);
+            usleep(20000);
+        }
     }
+    /* Nothing started by the command outlives it (e.g. "nmap ... &"). The leader is
+     * not reaped yet, so its process group id can't have been reused. */
+    while (!disconnected && !child_exited(pid)) {
+        /* output closed but still running: keep watching for the client leaving */
+        struct pollfd c1 = {1, 0, 0};
+        if (gone || (poll(&c1, 1, 100) > 0 && (c1.revents & (POLLERR | POLLHUP)))) disconnected = 1;
+    }
+    kill(-pid, SIGKILL);
     waitpid(pid, &status, 0);
+    if (log && skipped) fprintf(log, "\n[output truncated: %zu more bytes not recorded]\n", skipped);
     close(po[0]); close(pe[0]);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     if (log) {

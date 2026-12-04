@@ -147,3 +147,13 @@ TEST(log_create_unique_and_cloexec) {
     free(s);
     char c[128]; snprintf(c, sizeof c, "rm -rf '%s'", d); system(c);
 }
+
+TEST(header_escapes_control_chars) {
+    log_context c = {0};
+    const char *kv[] = {"command", "echo x\n---\ninjected: yes\r\t"};
+    FILE *f = tmpfile();
+    log_header(f, "session", &c, kv, 1);
+    char *s = slurp(f);
+    T_CONTAINS(s, "command: echo x\\n---\\ninjected: yes\\r\\t\n---\n");
+    free(s); fclose(f);
+}

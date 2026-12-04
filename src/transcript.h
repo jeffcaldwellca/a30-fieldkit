@@ -15,6 +15,8 @@ typedef struct {
 
 /* extra_kv holds nextra key/value pairs: extra_kv[2*i] = key, extra_kv[2*i+1] = value. */
 void log_header(FILE *f, const char *kind, const log_context *ctx, const char *const *extra_kv, int nextra);
+/* Writes s with control characters escaped (\\n, \\r, \\t, \\xNN). */
+void put_escaped(FILE *f, const char *s);
 void log_footer(FILE *f, const char *status, double seconds);
 void log_name(char *out, size_t n, const char *dir, time_t t, const char *suffix);
 /* Creates <dir>/YYYYMMDD-HHMMSS-<suffix>.log exclusively (adds -2, -3... if taken),

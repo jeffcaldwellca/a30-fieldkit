@@ -126,7 +126,7 @@ TEST(logshell_noninteractive_logs_command) {
     pid_t pid = fork();
     if (pid == 0) {
         int nul = open("/dev/null", 0); dup2(nul, 0);
-        dup2(out[1], 1); close(out[0]);
+        dup2(out[1], 1); close(out[0]); close(out[1]);
         setenv("SSH_CLIENT", "10.1.1.1 5000 2222", 1);
         setenv("SSH_ORIGINAL_COMMAND", "echo hi_$((1+1))", 1);
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
@@ -158,9 +158,9 @@ TEST(logshell_transfer_commands_pass_through_unrecorded) {
     pid_t pid = fork();
     if (pid == 0) {
         int nul = open("/dev/null", 0); dup2(nul, 0);
-        dup2(out[1], 1); close(out[0]);
+        dup2(out[1], 1); close(out[0]); close(out[1]);
         setenv("SSH_CLIENT", "10.1.1.1 5000 2222", 1);
-        setenv("SSH_ORIGINAL_COMMAND", "scp -h 2>/dev/null; echo XFER_OK", 1);
+        setenv("SSH_ORIGINAL_COMMAND", "scp -f /nonexistent-fieldkit-file", 1);
         execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
         _exit(127);
     }
@@ -170,10 +170,9 @@ TEST(logshell_transfer_commands_pass_through_unrecorded) {
     if (n > 0) buf[n] = 0;
     int st; waitpid(pid, &st, 0);
     close(out[0]);
-    T_CONTAINS(buf, "XFER_OK");
     char *log = find_log(app, "ssh-commands.log");
     T_ASSERT(log != NULL);
-    T_CONTAINS(log, "command: scp -h 2>/dev/null; echo XFER_OK (file transfer, data not recorded)\n");
+    T_CONTAINS(log, "command: scp -f /nonexistent-fieldkit-file (file transfer, data not recorded)\n");
     free(log);
     T_ASSERT(find_log(app, "-ssh-cmd.log") == NULL);
     rmrf(app);
@@ -181,11 +180,21 @@ TEST(logshell_transfer_commands_pass_through_unrecorded) {
 
 TEST(logshell_classifies_transfers) {
     T_EQ_INT(logshell_is_transfer("scp -t /tmp/x"), 1);
+    T_EQ_INT(logshell_is_transfer("scp -f -- '/tmp/a b'"), 1);
+    T_EQ_INT(logshell_is_transfer("scp -r -t /tmp"), 1);
     T_EQ_INT(logshell_is_transfer("rsync --server -vlogDtpre.iLsfxC . /tmp"), 1);
     T_EQ_INT(logshell_is_transfer("/usr/libexec/sftp-server"), 1);
+    T_EQ_INT(logshell_is_transfer("/usr/lib/ssh/sftp-server -e"), 1);
     T_EQ_INT(logshell_is_transfer("internal-sftp"), 1);
-    T_EQ_INT(logshell_is_transfer("echo scp"), 0);
-    T_EQ_INT(logshell_is_transfer("nmap -sn 10.0.0.0/24"), 0);
+    /* not transfers: client usage, extra commands, or just mentioning the tools */
+    T_EQ_INT(logshell_is_transfer("scp -h 2>/dev/null; echo SECRET"), 0);
+    T_EQ_INT(logshell_is_transfer("scp -t x; cat /etc/shadow"), 0);
+    T_EQ_INT(logshell_is_transfer("scp -t $(id)"), 0);
+    T_EQ_INT(logshell_is_transfer("scp file host:"), 0);
+    T_EQ_INT(logshell_is_transfer("rsync -av a b"), 0);
+    T_EQ_INT(logshell_is_transfer("ls -l /mnt/x/bin/sftp-server"), 0);
+    T_EQ_INT(logshell_is_transfer("echo scp -t x"), 0);
+    T_EQ_INT(logshell_is_transfer("scp -t x\nid"), 0);
 }
 
 TEST(ssh_stage_refuses_symlinked_dir) {
@@ -343,4 +352,89 @@ TEST(ssh_forced_command_quotes_paths) {
     T_EQ_STR(out, "'/mnt/SD CARD/App/Field Kit/fieldkit' --log-shell --app-dir '/mnt/SD CARD/App/Field Kit'");
     T_EQ_INT(sshd_forced_command("/a/it's", out, sizeof out), 0);
     T_EQ_STR(out, "'/a/it'\\''s/fieldkit' --log-shell --app-dir '/a/it'\\''s'");
+}
+
+/* Runs `fieldkit --log-shell` non-interactively; returns stdout (up to cap bytes counted). */
+static char *run_oneoff(const char *app, const char *cmd, size_t *got) {
+    int out[2];
+    pipe(out);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int nul = open("/dev/null", 0); dup2(nul, 0);
+        dup2(out[1], 1); close(out[0]); close(out[1]);
+        setenv("SSH_CLIENT", "10.4.4.4 5000 2222", 1);
+        setenv("SSH_ORIGINAL_COMMAND", cmd, 1);
+        execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
+        _exit(127);
+    }
+    close(out[1]);
+    size_t cap = 1 << 16, len = 0;
+    char *buf = malloc(cap);
+    ssize_t n;
+    *got = 0;
+    while ((n = read(out[0], buf + len, cap - len - 1)) > 0) {
+        *got += (size_t)n;
+        len += (size_t)n;
+        if (len + 1 >= cap) len = 0;          /* keep only the tail */
+    }
+    buf[len] = 0;
+    int st; waitpid(pid, &st, 0);
+    close(out[0]);
+    return buf;
+}
+
+TEST(logshell_scp_lookalike_is_recorded) {
+    char app[64]; mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    size_t got;
+    char *o = run_oneoff(app, "scp -h 2>/dev/null; echo SECRET-OUTPUT", &got);
+    T_CONTAINS(o, "SECRET-OUTPUT");
+    free(o);
+    char *log = find_log(app, "-ssh-cmd.log");
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, "SECRET-OUTPUT");
+    free(log);
+    rmrf(app);
+}
+
+TEST(logshell_oneoff_output_is_capped) {
+    char app[64]; mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    size_t got;
+    char *o = run_oneoff(app, "head -c 3000000 /dev/zero | tr '\\0' a", &got);
+    free(o);
+    T_EQ_INT(got, 3000000);                     /* the client gets everything */
+    char d[300]; snprintf(d, sizeof d, "%s/logs/sessions", app);
+    char *log = find_log(app, "-ssh-cmd.log");
+    T_ASSERT(log != NULL);
+    T_ASSERT(strlen(log) < 2200000);
+    T_CONTAINS(log, "[output truncated: 1000000 more bytes not recorded]");
+    free(log);
+    rmrf(app);
+}
+
+TEST(logshell_oneoff_kills_background_jobs) {
+    char app[64]; mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    size_t got;
+    char *o = run_oneoff(app, "sleep 300 >/dev/null 2>&1 & echo BG:$!", &got);
+    char *bg = strstr(o, "BG:");
+    T_ASSERT(bg != NULL);
+    pid_t job = bg ? (pid_t)atoi(bg + 3) : 0;
+    free(o);
+    usleep(300000);
+    int alive = job > 0 && kill(job, 0) == 0;
+    if (alive) kill(job, SIGKILL);
+    T_EQ_INT(alive, 0);
+    rmrf(app);
+}
+
+TEST(logshell_command_log_respects_logging_switch) {
+    char app[64]; mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n[logging]\nsessions = no\n", 0644);
+    size_t got;
+    char *o = run_oneoff(app, "scp -f /nonexistent-fieldkit-file", &got);
+    free(o);
+    T_ASSERT(find_log(app, "ssh-commands.log") == NULL);
+    rmrf(app);
 }

@@ -163,3 +163,19 @@ int keymap_button_for_code(const fk_config *c, int code) {
         if (c->keycode[b] == code) return b;
     return -1;
 }
+
+void fk_setup_env(const fk_config *c) {
+    char v[2048];
+    const char *old = getenv("PATH");
+    snprintf(v, sizeof v, "%s/bin:%s", c->app_dir, old ? old : "/usr/bin:/bin");
+    setenv("PATH", v, 1);
+    setenv("FK_HOME", c->app_dir, 1);
+    if (c->is_device) {
+        snprintf(v, sizeof v, "%s/share/nmap", c->app_dir);
+        setenv("NMAPDIR", v, 1);
+        snprintf(v, sizeof v, "%s/share/ca-certificates.crt", c->app_dir);
+        setenv("CURL_CA_BUNDLE", v, 1);
+        snprintf(v, sizeof v, "%s/etc/profile", c->app_dir);
+        setenv("ENV", v, 1);
+    }
+}

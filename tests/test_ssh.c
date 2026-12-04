@@ -1,0 +1,146 @@
+#include "t.h"
+#include "../src/sshd.h"
+#include "../src/transcript.h"
+#include <dirent.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <util.h>
+#else
+#include <pty.h>
+#endif
+
+static long now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
+
+static void mktmp(char *dir) { strcpy(dir, "/tmp/fk_ssh_XXXXXX"); mkdtemp(dir); }
+static void put(const char *dir, const char *rel, const char *text, int mode) {
+    char p[512]; snprintf(p, sizeof p, "%s/%s", dir, rel);
+    char d[512]; snprintf(d, sizeof d, "%s", p); *strrchr(d, '/') = 0; mkdirs(d);
+    FILE *f = fopen(p, "w"); fputs(text, f); fclose(f);
+    chmod(p, mode);
+}
+static void rmrf(const char *dir) { char c[300]; snprintf(c, sizeof c, "rm -rf '%s'", dir); system(c); }
+
+TEST(ssh_stage_keys_sets_modes) {
+    char app[64], stage[128];
+    mktmp(app);
+    put(app, "ssh/authorized_keys", "ssh-ed25519 AAAAC3Nza test@laptop\n", 0666);
+    snprintf(stage, sizeof stage, "%s/stage", app);
+    char err[200] = "";
+    T_EQ_INT(sshd_stage_keys(app, stage, err, sizeof err), 0);
+    struct stat st;
+    T_EQ_INT(stat(stage, &st), 0);
+    T_EQ_INT(st.st_mode & 0777, 0700);
+    char kp[200]; snprintf(kp, sizeof kp, "%s/authorized_keys", stage);
+    T_EQ_INT(stat(kp, &st), 0);
+    T_EQ_INT(st.st_mode & 0777, 0600);
+    char *k = read_file(kp, NULL);
+    T_EQ_STR(k, "ssh-ed25519 AAAAC3Nza test@laptop\n");
+    free(k);
+    rmrf(app);
+}
+
+TEST(ssh_stage_keys_missing_errors) {
+    char app[64], stage[128];
+    mktmp(app);
+    snprintf(stage, sizeof stage, "%s/stage", app);
+    char err[200] = "";
+    T_ASSERT(sshd_stage_keys(app, stage, err, sizeof err) != 0);
+    T_EQ_STR(err, "Add your public key to FieldKit/ssh/authorized_keys first");
+    put(app, "ssh/authorized_keys", "  \n# none\n", 0644);
+    T_ASSERT(sshd_stage_keys(app, stage, err, sizeof err) != 0);
+    rmrf(app);
+}
+
+TEST(ssh_start_refused_on_mac) {
+    fk_config c; config_defaults(&c, 0);
+    char err[200] = "";
+    T_ASSERT(sshd_start(&c, err, sizeof err) != 0);
+    T_EQ_STR(err, "SSH runs on the device only");
+    T_EQ_INT(sshd_running(), 0);
+}
+
+static char *find_log(const char *app, const char *suffix) {
+    char d[300]; snprintf(d, sizeof d, "%s/logs/sessions", app);
+    DIR *dir = opendir(d); if (!dir) return NULL;
+    struct dirent *e; char *found = NULL;
+    while ((e = readdir(dir))) {
+        size_t l = strlen(e->d_name), sl = strlen(suffix);
+        if (l >= sl && !strcmp(e->d_name + l - sl, suffix)) {
+            char p[600]; snprintf(p, sizeof p, "%s/%s", d, e->d_name);
+            found = read_file(p, NULL);
+        }
+    }
+    closedir(dir);
+    return found;
+}
+
+TEST(logshell_records_session) {
+    char app[64];
+    mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    int fd;
+    pid_t pid = forkpty(&fd, NULL, NULL, NULL);
+    if (pid == 0) {
+        setenv("SSH_CLIENT", "10.9.8.7 5555 2222", 1);
+        unsetenv("SSH_ORIGINAL_COMMAND");
+        execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
+        _exit(127);
+    }
+    usleep(300000);
+    const char *in = "echo via_$((2+3))_ssh\rexit\r";
+    write(fd, in, strlen(in));
+    char buf[4096], all[16384] = "";
+    long end = now_ms() + 4000;
+    int st = 0;
+    while (now_ms() < end) {
+        ssize_t n = read(fd, buf, sizeof buf - 1);
+        if (n > 0) { buf[n] = 0; strncat(all, buf, sizeof all - strlen(all) - 1); }
+        if (waitpid(pid, &st, WNOHANG) == pid) break;
+        if (n <= 0) usleep(20000);
+    }
+    close(fd);
+    T_CONTAINS(all, "via_5_ssh");
+    char *log = find_log(app, "-ssh.log");
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, "session: ssh\n");
+    T_CONTAINS(log, "client: 10.9.8.7\n");
+    T_CONTAINS(log, "via_5_ssh");
+    T_CONTAINS(log, "--- exit 0 (");
+    free(log);
+    rmrf(app);
+}
+
+TEST(logshell_noninteractive_logs_command) {
+    char app[64];
+    mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    int out[2];
+    pipe(out);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int nul = open("/dev/null", 0); dup2(nul, 0);
+        dup2(out[1], 1); close(out[0]);
+        setenv("SSH_CLIENT", "10.1.1.1 5000 2222", 1);
+        setenv("SSH_ORIGINAL_COMMAND", "echo hi_$((1+1))", 1);
+        execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
+        _exit(127);
+    }
+    close(out[1]);
+    char buf[256] = "";
+    ssize_t n = read(out[0], buf, sizeof buf - 1);
+    if (n > 0) buf[n] = 0;
+    int st; waitpid(pid, &st, 0);
+    close(out[0]);
+    T_CONTAINS(buf, "hi_2");
+    char *log = find_log(app, "ssh-commands.log");
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, " ssh 10.1.1.1 command: echo hi_$((1+1)) (non-interactive, output not recorded)\n");
+    free(log);
+    rmrf(app);
+}

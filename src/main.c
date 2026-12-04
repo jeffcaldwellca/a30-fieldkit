@@ -1,6 +1,7 @@
 #include "config.h"
 #include "gfx.h"
 #include "keyboard.h"
+#include "logshell.h"
 #include "netinfo.h"
 #include "platform.h"
 #include "presets.h"
@@ -269,21 +270,6 @@ static void debug_press(app *a) {
 
 /* ---- main ---- */
 
-/* Bundled tools first on PATH; data paths for nmap and curl (device layout, harmless on Mac). */
-static void setup_env(app *a) {
-    char v[2048];
-    const char *old = getenv("PATH");
-    snprintf(v, sizeof v, "%s/bin:%s", a->cfg.app_dir, old ? old : "/usr/bin:/bin");
-    setenv("PATH", v, 1);
-    setenv("FK_HOME", a->cfg.app_dir, 1);
-    if (a->cfg.is_device) {
-        snprintf(v, sizeof v, "%s/share/nmap", a->cfg.app_dir);
-        setenv("NMAPDIR", v, 1);
-        snprintf(v, sizeof v, "%s/share/ca-certificates.crt", a->cfg.app_dir);
-        setenv("CURL_CA_BUNDLE", v, 1);
-    }
-}
-
 static void on_signal(int s) { (void)s; }
 
 static void usage(void) {
@@ -302,10 +288,11 @@ int main(int argc, char **argv) {
 #endif
     config_defaults(&a->cfg, is_device);
     exe_dir(a->cfg.app_dir, sizeof a->cfg.app_dir);
-    int probe = 0, after = 1500;
+    int probe = 0, logshell = 0, after = 1500;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--app-dir") && i + 1 < argc) snprintf(a->cfg.app_dir, sizeof a->cfg.app_dir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--probe")) probe = 1;
+        else if (!strcmp(argv[i], "--log-shell")) logshell = 1;
         else if (!strcmp(argv[i], "--version")) { printf("fieldkit %s\n", FK_VERSION); return 0; }
         else if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) snprintf(a->screenshot, sizeof a->screenshot, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--after") && i + 1 < argc) after = atoi(argv[++i]);
@@ -318,13 +305,14 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s/fieldkit.conf", a->cfg.app_dir);
     if (config_load(&a->cfg, path, err, sizeof err)) fprintf(stderr, "fieldkit: %s (using defaults)\n", err);
     if (probe) return plat_probe(&a->cfg);
+    if (logshell) { fk_setup_env(&a->cfg); return logshell_main(&a->cfg); }
 
     signal(SIGPIPE, SIG_IGN);
     signal(SIGHUP, on_signal);
     if (plat_init(&a->cfg)) return 1;
     a->c = gfx_canvas_new(FK_W, FK_H);
     kb_init(&a->kb);
-    setup_env(a);
+    fk_setup_env(&a->cfg);
     timesrc_init(a->cfg.is_device);
     snprintf(path, sizeof path, "%s/presets.conf", a->cfg.app_dir);
     int np = presets_load(path, a->presets, 32, err, sizeof err);

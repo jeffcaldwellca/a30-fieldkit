@@ -1,0 +1,170 @@
+#include "logshell.h"
+#include "netinfo.h"
+#include "timesrc.h"
+#include "transcript.h"
+#include "vtscreen.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <util.h>
+#else
+#include <pty.h>
+#endif
+
+static volatile sig_atomic_t winch;
+static void on_winch(int s) { (void)s; winch = 1; }
+
+static void client_ip(char *out, size_t n) {
+    const char *c = getenv("SSH_CLIENT");
+    snprintf(out, n, "%s", c && *c ? c : "-");
+    char *sp = strchr(out, ' ');
+    if (sp) *sp = 0;
+}
+
+static void sessions_dir(const fk_config *cfg, char *out, size_t n) {
+    snprintf(out, n, "%s/logs/sessions", cfg->app_dir);
+    mkdirs(out);
+}
+
+static int write_all(int fd, const char *b, size_t n) {
+    while (n) {
+        ssize_t w = write(fd, b, n);
+        if (w < 0) { if (errno == EINTR || errno == EAGAIN) continue; return -1; }
+        b += w; n -= (size_t)w;
+    }
+    return 0;
+}
+
+static long ms_now(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int logshell_main(const fk_config *cfg) {
+    const char *cmd = getenv("SSH_ORIGINAL_COMMAND");
+    char dir[700], ip[64];
+    sessions_dir(cfg, dir, sizeof dir);
+    client_ip(ip, sizeof ip);
+    timesrc_init(cfg->is_device);
+
+    if (cmd && *cmd && !isatty(0)) {
+        /* scp/sftp/one-off commands: record the command, pass the bytes through untouched. */
+        char path[800];
+        snprintf(path, sizeof path, "%s/ssh-commands.log", dir);
+        FILE *f = fopen(path, "a");
+        if (f) {
+            time_t t = time(NULL);
+            struct tm tm; localtime_r(&t, &tm);
+            char iso[40];
+            strftime(iso, sizeof iso, "%Y-%m-%dT%H:%M:%S%z", &tm);
+            fprintf(f, "%s ssh %s command: %s (non-interactive, output not recorded)\n", iso, ip, cmd);
+            fclose(f);
+        }
+        execl(cfg->shell, "sh", "-c", cmd, (char *)NULL);
+        perror("fieldkit: exec");
+        return 127;
+    }
+
+    struct winsize ws = {24, 80, 0, 0};
+    int have_tty = isatty(0);
+    if (have_tty) ioctl(0, TIOCGWINSZ, &ws);
+    if (!ws.ws_row) ws.ws_row = 24;
+    if (!ws.ws_col) ws.ws_col = 80;
+
+    FILE *log = NULL;
+    if (cfg->sessions_log) {
+        char path[800];
+        log_name(path, sizeof path, dir, time(NULL), "ssh");
+        log = fopen(path, "w");
+        if (log) {
+            netinfo ni;
+            netinfo_read(cfg->iface, &ni);
+            log_context ctx;
+            log_context_fill(&ctx, &ni, cfg->iface);
+            const char *kv[] = {"session", "ssh", "client", ip};
+            log_header(log, "session", &ctx, kv, 2);
+        }
+    }
+
+    int master;
+    pid_t pid = forkpty(&master, NULL, NULL, &ws);
+    if (pid < 0) { perror("fieldkit: forkpty"); return 1; }
+    if (pid == 0) {
+        const char *base = strrchr(cfg->shell, '/');
+        base = base ? base + 1 : cfg->shell;
+        if (cmd && *cmd) execl(cfg->shell, base, "-c", cmd, (char *)NULL);
+        else execl(cfg->shell, base, (char *)NULL);
+        _exit(127);
+    }
+
+    struct termios saved;
+    if (have_tty) {
+        tcgetattr(0, &saved);
+        struct termios raw = saved;
+        cfmakeraw(&raw);
+        tcsetattr(0, TCSANOW, &raw);
+        signal(SIGWINCH, on_winch);
+    }
+    vtscreen *vs = log ? vts_new(ws.ws_row, ws.ws_col, log) : NULL;
+    long start = ms_now();
+    char buf[16384];
+    int in_open = 1, status = 0;
+    for (;;) {
+        if (winch) {
+            winch = 0;
+            if (ioctl(0, TIOCGWINSZ, &ws) == 0) {
+                ioctl(master, TIOCSWINSZ, &ws);
+                if (vs) vts_resize(vs, ws.ws_row, ws.ws_col);
+            }
+        }
+        struct pollfd p[2] = {{master, POLLIN, 0}, {0, POLLIN, 0}};
+        int r = poll(p, in_open ? 2 : 1, 500);
+        if (r < 0 && errno == EINTR) continue;
+        if (p[0].revents & (POLLIN | POLLHUP)) {
+            ssize_t n = read(master, buf, sizeof buf);
+            if (n > 0) {
+                write_all(1, buf, (size_t)n);
+                if (vs) vts_feed(vs, buf, (size_t)n);
+            } else if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
+                break;
+            }
+        }
+        if (in_open && (p[1].revents & (POLLIN | POLLHUP))) {
+            ssize_t n = read(0, buf, sizeof buf);
+            if (n > 0) write_all(master, buf, (size_t)n);
+            else in_open = 0;   /* client closed stdin; keep relaying output */
+        }
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            /* drain whatever is left */
+            ssize_t n;
+            while ((n = read(master, buf, sizeof buf)) > 0) {
+                write_all(1, buf, (size_t)n);
+                if (vs) vts_feed(vs, buf, (size_t)n);
+            }
+            pid = 0;
+            break;
+        }
+    }
+    if (pid > 0) waitpid(pid, &status, 0);
+    if (have_tty) tcsetattr(0, TCSANOW, &saved);
+    close(master);
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (vs) { vts_finish(vs); vts_free(vs); }
+    if (log) {
+        char st[32];
+        snprintf(st, sizeof st, "exit %d", code);
+        log_footer(log, st, (ms_now() - start) / 1000.0);
+        fclose(log);
+    }
+    return code;
+}

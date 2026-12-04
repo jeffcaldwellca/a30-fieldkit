@@ -31,6 +31,8 @@ typedef struct fk_config {
 void config_defaults(fk_config *c, int is_device);
 /* Missing file is not an error; unknown keys are ignored. */
 int config_load(fk_config *c, const char *path, char *err, size_t errlen);
+/* PATH with the bundled tools first, plus FK_HOME and tool data paths. */
+void fk_setup_env(const fk_config *c);
 /* Returns the fk_button for a Linux evdev key code, or -1. */
 int keymap_button_for_code(const fk_config *c, int code);
 #endif

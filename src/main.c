@@ -270,7 +270,20 @@ static void debug_press(app *a) {
 
 /* ---- main ---- */
 
-static void on_signal(int s) { (void)s; }
+static volatile sig_atomic_t g_quit;
+static void on_quit_signal(int s) { (void)s; g_quit = 1; }
+
+/* SIGTERM/SIGINT/SIGHUP (kill over SSH, shutdown) take the normal exit path, so
+ * logs get their footers and child processes are stopped. No SA_RESTART: poll wakes. */
+static void install_quit_handlers(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_quit_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+}
 
 static void usage(void) {
     fprintf(stderr, "usage: fieldkit [--app-dir DIR] [--probe] [--log-shell] [--ssh-start] [--ssh-stop] [--version]\n"
@@ -317,7 +330,7 @@ int main(int argc, char **argv) {
     }
 
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGHUP, on_signal);
+    install_quit_handlers();
     if (plat_init(&a->cfg)) return 1;
     a->c = gfx_canvas_new(FK_W, FK_H);
     kb_init(&a->kb);
@@ -337,7 +350,7 @@ int main(int argc, char **argv) {
     if (a->demo_type[0]) a->demo_at = start + 400;
     if (a->press[0]) a->press_at = start + 400;
 
-    while (!a->quit) {
+    while (!a->quit && !g_quit) {
         long now = now_ms();
         if (a->menu_down && now - a->menu_t >= 800) break;   /* hold Menu: exit */
         if (a->held && now >= a->next_repeat) { handle_button(a, a->held_btn); a->next_repeat = now + 80; }

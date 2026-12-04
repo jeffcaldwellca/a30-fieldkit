@@ -64,3 +64,27 @@ int child_exited(pid_t pid) {
     memset(&si, 0, sizeof si);
     return waitid(P_PID, (id_t)pid, &si, WEXITED | WNOHANG | WNOWAIT) == 0 && si.si_pid == pid;
 }
+
+extern char **environ;
+
+char **build_child_env(const char *term, char *const extra[]) {
+    int n = 0, ne = 0;
+    while (environ[n]) n++;
+    while (extra && extra[ne]) ne++;
+    char **env = calloc((size_t)(n + ne + 2), sizeof *env);
+    if (!env) return NULL;
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        if (term && !strncmp(environ[i], "TERM=", 5)) continue;
+        int overridden = 0;
+        for (int j = 0; j < ne; j++) {
+            const char *eq = strchr(extra[j], '=');
+            if (eq && !strncmp(environ[i], extra[j], (size_t)(eq - extra[j] + 1))) overridden = 1;
+        }
+        if (!overridden) env[k++] = environ[i];
+    }
+    if (term) env[k++] = (char *)term;
+    for (int j = 0; j < ne; j++) env[k++] = extra[j];
+    env[k] = NULL;
+    return env;
+}

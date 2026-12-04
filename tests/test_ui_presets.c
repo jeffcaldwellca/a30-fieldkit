@@ -8,6 +8,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <signal.h>
 
 static char dir[256];
 static fk_config cfg;
@@ -490,5 +491,59 @@ TEST(ui_rerun_refuses_when_network_changed) {
     uip_button(u, FK_BTN_X);
     T_EQ_INT(uip_screen(u), UI_MESSAGE);
     T_CONTAINS(uip_message(u), "network changed");
+    teardown(u);
+}
+
+TEST(ui_spinner_redraws_while_silent) {
+    ui_presets *u = setup("[preset s]\nname = Slow\ntarget = none\ncmd = sleep 1\n");
+    uip_button(u, FK_BTN_A); uip_button(u, FK_BTN_A);
+    int redraws = 0;
+    long end = now_ms() + 700;
+    while (now_ms() < end) { redraws += uip_tick(u); usleep(20000); }
+    uip_cancel_all(u);
+    T_ASSERT(redraws >= 2);
+    teardown(u);
+}
+
+TEST(ui_closed_output_is_not_polled) {
+    ui_presets *u = setup("[preset s]\nname = Quiet\ntarget = none\ncmd = exec >/dev/null 2>&1; sleep 1\n");
+    uip_button(u, FK_BTN_A); uip_button(u, FK_BTN_A);
+    int fds[2];
+    long end = now_ms() + 500;
+    while (now_ms() < end) { uip_tick(u); usleep(20000); }
+    T_EQ_INT(uip_screen(u), UI_RUNNING);
+    T_EQ_INT(uip_fds(u, fds, 2), 0);          /* EOF seen: nothing left to poll */
+    uip_cancel_all(u);
+    teardown(u);
+}
+
+TEST(ui_log_viewer_ignores_fifo) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    char p[512]; snprintf(p, sizeof p, "%s/logs", dir); mkdirs(p);
+    snprintf(p, sizeof p, "%s/logs/20261203-120000-fifo.log", dir);
+    mkfifo(p, 0644);
+    select_item(u, "View logs");
+    long t0 = now_ms();
+    alarm(5);
+    uip_button(u, FK_BTN_A);
+    alarm(0);
+    T_ASSERT(now_ms() - t0 < 1000);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    teardown(u);
+}
+
+TEST(ui_save_found_hosts_does_not_overwrite) {
+    ui_presets *u = setup("[preset fh]\nname = Find\ntarget = current-subnet\nsave_hosts = yes\n"
+                          "cmd = printf 'Host: 192.168.1.5 ()\\tStatus: Up\\n' > {hosts_out}\n");
+    netinfo ni = {"en0", 0xC0A80117, 24, "192.168.1.1", "Lab"};
+    uip_set_netinfo_for_test(u, &ni);
+    put("targets/found-192.168.1.0_24.txt", "# my edits\n192.168.1.77\n");
+    run_to_done(u);
+    uip_button(u, FK_BTN_Y);
+    T_CONTAINS(uip_message(u), "found-192.168.1.0_24-2.txt");
+    char p[512]; snprintf(p, sizeof p, "%s/targets/found-192.168.1.0_24.txt", dir);
+    char *t = read_file(p, NULL);
+    T_EQ_STR(t, "# my edits\n192.168.1.77\n");
+    free(t);
     teardown(u);
 }

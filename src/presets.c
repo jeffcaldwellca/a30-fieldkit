@@ -1,5 +1,6 @@
 #include "presets.h"
 #include "config.h"
+#include "procs.h"
 #include "transcript.h"
 #include <errno.h>
 #include <sys/ioctl.h>
@@ -155,39 +156,13 @@ struct runner {
 /* Commands run on their own pty (40x120), so tools line-buffer and show progress
  * live like in a terminal; the pty also makes the command a session leader whose
  * process group can be signalled as a whole. */
-extern char **environ;
-
-/* The child's environment, built before fork (setenv after fork isn't safe in a
- * multithreaded process such as the SDL build): ours, TERM=dumb, then the extras. */
-static char **child_env(char *const extra[]) {
-    int n = 0, ne = 0;
-    while (environ[n]) n++;
-    while (extra && extra[ne]) ne++;
-    char **env = calloc((size_t)(n + ne + 2), sizeof *env);
-    if (!env) return NULL;
-    int k = 0;
-    for (int i = 0; i < n; i++) {
-        if (!strncmp(environ[i], "TERM=", 5)) continue;
-        int overridden = 0;
-        for (int j = 0; j < ne; j++) {
-            const char *eq = strchr(extra[j], '=');
-            if (eq && !strncmp(environ[i], extra[j], (size_t)(eq - extra[j] + 1))) overridden = 1;
-        }
-        if (!overridden) env[k++] = environ[i];
-    }
-    env[k++] = "TERM=dumb";     /* plain output: no colour or cursor tricks in logs */
-    for (int j = 0; j < ne; j++) env[k++] = extra[j];
-    env[k] = NULL;
-    return env;
-}
-
 /* Commands run with stdout/stderr on their own pty (40x80, the screen's width), so
  * tools line-buffer and show progress live; stdin is /dev/null so anything that
  * waits for input ends at once instead of hanging the run. */
 runner *runner_start(const char *cmd, const char *shell, FILE *log, char *const env[]) {
     int fd;
     struct winsize ws = {40, 80, 0, 0};
-    char **cenv = child_env(env);
+    char **cenv = build_child_env("TERM=dumb", env);   /* plain output in logs */
     if (!cenv) return NULL;
     pid_t pid = forkpty(&fd, NULL, NULL, &ws);
     if (pid < 0) { free(cenv); return NULL; }
@@ -209,6 +184,7 @@ runner *runner_start(const char *cmd, const char *shell, FILE *log, char *const 
 
 int runner_fd(runner *r) { return r->fd; }
 pid_t runner_pgid(runner *r) { return r->pid; }
+int runner_eof(runner *r) { return r->eof; }
 
 static void emit(runner *r, runner_line_fn cb, void *user) {
     r->line[r->len] = 0;
@@ -295,10 +271,9 @@ int runner_finish(runner *r, double *secs) {
         for (;;) {
             if (waitpid(r->pid, &r->status, WNOHANG) == r->pid) break;
             if (ms_now() - r->cancel_at >= 1000) kill(-r->pid, SIGKILL);
-            /* Keep reading: an exiting process waits for its pty output to drain. */
-            ssize_t n;
-            while ((n = read(r->fd, buf, sizeof buf)) > 0)
-                if (!r->cancelled) feed(r, buf, (size_t)n, NULL, NULL);
+            /* Keep reading (and dropping: the run was cancelled): an exiting process
+             * waits for its pty output to drain. */
+            while (read(r->fd, buf, sizeof buf) > 0) {}
             usleep(10000);
         }
         if (r->len) emit(r, NULL, NULL);

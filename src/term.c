@@ -95,16 +95,18 @@ term *term_open(const char *shell, int rows, int cols, FILE *transcript, char *c
     term *t = calloc(1, sizeof *t);
     t->rows = rows; t->cols = cols;
     struct winsize ws = {(unsigned short)rows, (unsigned short)cols, 0, 0};
+    char **cenv = build_child_env("TERM=xterm-256color", envp_extra);
+    if (!cenv) { free(t); return NULL; }
     t->pid = forkpty(&t->fd, NULL, NULL, &ws);
-    if (t->pid < 0) { free(t); return NULL; }
+    if (t->pid < 0) { free(cenv); free(t); return NULL; }
     if (t->pid == 0) {
         signal(SIGPIPE, SIG_DFL);   /* the app ignores it; children must not inherit that */
-        setenv("TERM", "xterm-256color", 1);
-        for (int i = 0; envp_extra && envp_extra[i]; i++) putenv(envp_extra[i]);
         const char *base = strrchr(shell, '/');
-        execl(shell, base ? base + 1 : shell, (char *)NULL);
+        char *argv[] = {(char *)(base ? base + 1 : shell), NULL};
+        execve(shell, argv, cenv);
         _exit(127);
     }
+    free(cenv);
     fcntl(t->fd, F_SETFL, fcntl(t->fd, F_GETFL) | O_NONBLOCK);
     fcntl(t->fd, F_SETFD, FD_CLOEXEC);
     t->vs = vts_new(rows, cols, transcript);

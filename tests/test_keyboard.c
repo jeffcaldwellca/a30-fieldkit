@@ -124,3 +124,14 @@ TEST(kb_capital_letter_is_one_shot) {
     T_EQ_INT(press(FK_BTN_A).act[0].ch, '!');
     T_EQ_INT(k.layer, 1);              /* symbols keep the layer */
 }
+
+TEST(kb_ctrl_on_abc_still_one_shot) {
+    setup();
+    press(FK_BTN_R1);                  /* ABC */
+    press(FK_BTN_L2);                  /* ctrl */
+    press(FK_BTN_DOWN);                /* Q */
+    kb_out o = press(FK_BTN_A);
+    T_EQ_INT(o.act[0].ch, 'q');
+    T_EQ_INT(o.act[0].ctrl, 1);
+    T_EQ_INT(k.layer, 0);
+}

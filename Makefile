@@ -85,4 +85,4 @@ ubsan-arm:
 
 # Runs every bundled command once in a glibc ARMv7 container laid out like the SD card.
 check-dist:
-	docker run --rm --platform linux/arm/v7 -v "$(CURDIR)/dist":/mnt/SDCARD -v "$(CURDIR)/device":/d debian:bookworm-slim sh /d/check-dist.sh
+	docker run --rm --platform linux/arm/v7 --pids-limit 256 -v "$(CURDIR)/dist":/mnt/SDCARD -v "$(CURDIR)/device":/d debian:bookworm-slim sh /d/check-dist.sh

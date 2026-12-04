@@ -23,6 +23,8 @@ typedef void (*runner_line_fn)(void *user, const char *line);
 runner *runner_start(const char *cmd, const char *shell, FILE *log, char *const env[]);
 int runner_fd(runner *r);
 pid_t runner_pgid(runner *r);
+/* 1 once the output side has closed (only reaping is left). */
+int runner_eof(runner *r);
 /* Reads output; strips ANSI escapes and \r overwrites; returns 1 once the command finished. */
 int runner_pump(runner *r, runner_line_fn cb, void *user);
 void runner_cancel(runner *r);

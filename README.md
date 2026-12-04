@@ -80,8 +80,10 @@ Defined in `App/FieldKit/presets.conf`, editable without rebuilding:
   you switch to the terminal.
 - Each check shows its last result this session (✓ ok, or the exit status).
 - Values are never pasted into the command text. `{target}` becomes `"${FK_TARGET}"`,
-  an environment variable set for that run, so a value (for example a target file
-  named `$(reboot).txt`) can't run as code. The confirm screen and the log show the
+  an environment variable set for that run. Values also only ever contain letters,
+  digits and `. _ - /` (target files with other characters in their names are
+  skipped), so even a command that hands them to another shell (`sh -c`, `eval`,
+  `watch`) can't run them as code. The confirm screen and the log show the
   command and each value. A placeholder inside single quotes is refused. Other
   braces such as `awk '{print $1}'` and `${VAR}` are left alone. Long commands
   scroll on the confirm screen.
@@ -95,7 +97,7 @@ scroll by line, L1/R1 by page, L2/R2 jump to the top/end, Left/Right pan wide li
 - Shell sessions: `App/FieldKit/logs/sessions/...-device.log` and `...-ssh.log`
   (plain text; for full-screen programs only the final screen is kept)
 - One-off SSH commands (`ssh host 'cmd'`): `logs/sessions/...-ssh-cmd.log`, with
-  their output
+  their output (the first 2 MB; a note records how much more there was)
 - File transfers (scp, sftp, rsync): only the command is written, to
   `logs/sessions/ssh-commands.log`; the file data isn't recorded
 - Logs never overwrite each other. A second log in the same second gets `-2`, `-3`

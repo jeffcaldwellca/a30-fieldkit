@@ -2,7 +2,10 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
 int kill_session(pid_t sid, int sig) {
@@ -24,5 +27,33 @@ int kill_session(pid_t sid, int sig) {
     /* macOS (and Linux without /proc): walk the pid space. */
     for (pid_t p = 2; p < 100000; p++)
         if (getsid(p) == sid && kill(p, sig) == 0) n++;
+    return n;
+}
+
+int kill_cmdline_matching(const char *needle, int sig) {
+    int n = 0;
+#ifdef __linux__
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        pid_t p = (pid_t)atoi(e->d_name);
+        if (p <= 1 || p == getpid()) continue;
+        char path[64], cmd[1024];
+        snprintf(path, sizeof path, "/proc/%d/cmdline", (int)p);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        ssize_t r = read(fd, cmd, sizeof cmd - 1);
+        close(fd);
+        if (r <= 0) continue;
+        for (ssize_t i = 0; i < r; i++) if (!cmd[i]) cmd[i] = ' ';
+        cmd[r] = 0;
+        if (strstr(cmd, needle) && kill(p, sig) == 0) n++;
+    }
+    closedir(d);
+#else
+    (void)needle; (void)sig;
+#endif
     return n;
 }

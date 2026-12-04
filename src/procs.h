@@ -5,4 +5,7 @@
  * session leader, so this reaches background jobs in their own process groups too).
  * Returns how many processes were signalled. */
 int kill_session(pid_t sid, int sig);
+/* Linux: sends sig to every process (other than us) whose cmdline contains needle.
+ * Returns how many were signalled; 0 where /proc is unavailable. */
+int kill_cmdline_matching(const char *needle, int sig);
 #endif

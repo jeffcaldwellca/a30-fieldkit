@@ -1,5 +1,6 @@
 #include "sshd.h"
 #include "config.h"
+#include "procs.h"
 #include "transcript.h"
 #include <ctype.h>
 #include <errno.h>
@@ -202,6 +203,13 @@ void sshd_stop(void) {
     if (pid_path(pf, sizeof pf)) return;
     pid_t p = read_pid();
     if (p > 0) kill(p, SIGTERM);
+    /* Established sessions too: hang up the logged shells first so each transcript
+     * gets its footer, then stop the per-connection dropbear processes (forks of
+     * the listener, recognisable by our pid-file argument). */
+    if (kill_cmdline_matching("fieldkit --log-shell", SIGHUP) > 0) usleep(1500000);
+    char needle[320];
+    snprintf(needle, sizeof needle, "-P %s", pf);
+    kill_cmdline_matching(needle, SIGTERM);
     char root[256];
     if (p > 0 && sshd_pick_stage_root(root, sizeof root) == 0 && sshd_chain_safe(root)) unlink(pf);
 }

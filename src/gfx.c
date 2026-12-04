@@ -1,5 +1,6 @@
 #include "gfx.h"
 #include "font.h"
+#include <stddef.h>
 #include <stdlib.h>
 
 fk_canvas *gfx_canvas_new(int w, int h) {
@@ -85,6 +86,26 @@ static inline void put_px(uint8_t *dst, int stride, int bpp, int x, int y, uint3
 
 void rotate_blit(const fk_canvas *src, uint8_t *dst, int dst_w, int dst_h, int stride, int bpp, int rotation) {
     int W = src->w, H = src->h;
+    /* Fast path (the device case): 32 bpp with the destination big enough. The rotation
+     * is decided once per frame and each source row is written as a strided column. */
+    int fits = (rotation == 90 || rotation == 270) ? (dst_w >= H && dst_h >= W) : (dst_w >= W && dst_h >= H);
+    if (bpp == 32 && fits && stride % 4 == 0) {
+        int sp = stride / 4;
+        uint32_t *d = (uint32_t *)dst;
+        for (int y = 0; y < H; y++) {
+            const uint32_t *row = src->px + (size_t)y * W;
+            uint32_t *o;
+            ptrdiff_t step;
+            switch (rotation) {
+            case 90:  o = d + (H - 1 - y);                       step = sp; break;
+            case 180: o = d + (size_t)(H - 1 - y) * sp + (W - 1); step = -1; break;
+            case 270: o = d + (size_t)(W - 1) * sp + y;          step = -sp; break;
+            default:  o = d + (size_t)y * sp;                    step = 1; break;
+            }
+            for (int x = 0; x < W; x++, o += step) *o = row[x] | 0xFF000000u;
+        }
+        return;
+    }
     for (int y = 0; y < H; y++) {
         const uint32_t *row = src->px + (size_t)y * W;
         for (int x = 0; x < W; x++) {

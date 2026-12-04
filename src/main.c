@@ -442,6 +442,9 @@ int main(int argc, char **argv) {
         /* Idle: sleep until the next second (clock); input and output wake us early. */
         int timeout = (int)(1000 - now % 1000);
         if (uip_busy(a->ui) && timeout > 50) timeout = 50;
+        long timers[] = {a->demo_at, a->press_at, a->screenshot_at};   /* wake for our own timers */
+        for (int i = 0; i < 3; i++)
+            if (timers[i] && timers[i] - now < timeout) timeout = timers[i] - now < 0 ? 0 : (int)(timers[i] - now);
         if (a->held) { long d = a->next_repeat - now; timeout = d < 0 ? 0 : (d < timeout ? (int)d : timeout); }
         if (a->menu_down) timeout = 20;
         fk_input in[16];

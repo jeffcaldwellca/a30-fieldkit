@@ -115,3 +115,15 @@ TEST(vts_row_text_reads) {
     T_EQ_STR(vts_row_text(v, 0, buf, sizeof buf), "hello");
     vts_free(v);
 }
+
+TEST(vts_finish_in_altscreen_keeps_primary) {
+    FILE *f = tmpfile();
+    vtscreen *v = vts_new(5, 30, f);
+    const char s[] = "PRIMARY-LINE\r\n$ less x\r\n\x1b[?1049h\x1b[HPAGER-VIEW";
+    vts_feed(v, s, sizeof s - 1);
+    vts_finish(v);
+    char *out = slurp(f);
+    T_CONTAINS(out, "PRIMARY-LINE");
+    T_CONTAINS(out, "PAGER-VIEW");
+    free(out); vts_free(v); fclose(f);
+}

@@ -148,6 +148,9 @@ int logshell_main(const fk_config *cfg) {
         struct pollfd p[2] = {{master, POLLIN, 0}, {0, POLLIN, 0}};
         int r = poll(p, in_open ? 2 : 1, 500);
         if (r < 0 && errno == EINTR) continue;
+        /* Same stray alternate-screen recovery as the on-device terminal (only for a
+         * login shell: `sh -c cmd` has no job control, so its pgrp tells us nothing). */
+        if (vs && !(cmd && *cmd) && vts_altscreen(vs) && tcgetpgrp(master) == pid) vts_reset_altscreen(vs);
         if (p[0].revents & (POLLIN | POLLHUP)) {
             ssize_t n = read(master, buf, sizeof buf);
             if (n > 0) {

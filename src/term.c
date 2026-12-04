@@ -108,7 +108,12 @@ int term_pump(term *t) {
         if (total >= 65536 || ms_now() - start >= 20) break;
         ssize_t n = read(t->fd, buf, sizeof buf);
         if (n > 0) { vts_feed(t->vs, buf, (size_t)n); total += (int)n; if (t->scroll) t->scroll = 0; continue; }
-        if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+            /* Alternate screen still on while the shell itself is in the foreground:
+             * nothing full-screen is running, so it was a stray sequence. */
+            if (vts_altscreen(t->vs) && tcgetpgrp(t->fd) == t->pid) vts_reset_altscreen(t->vs);
+            break;
+        }
         /* EOF or EIO: nothing holds the pty any more, so the shell is gone or going.
          * Note the exit without reaping; term_close() sweeps the session, then reaps. */
         if (n == 0 || errno == EIO) {

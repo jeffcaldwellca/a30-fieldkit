@@ -134,3 +134,19 @@ TEST(term_child_gets_default_sigpipe) {
     T_ASSERT(ok);
     T_CONTAINS(row, "S:141");
 }
+
+TEST(term_stray_altscreen_does_not_stop_logging) {
+    FILE *f = tmpfile();
+    term *t = term_open("/bin/sh", 10, 60, f, NULL);
+    send_str(t, "printf '\\033[?1049h'\r");
+    long end = now_ms() + 800;
+    while (now_ms() < end) { term_pump(t); usleep(10000); }
+    send_str(t, "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo LN$i; done\r");
+    T_ASSERT(wait_for(t, "LN20", 3000, NULL, 0));
+    term_close(t);
+    fflush(f);
+    long n = ftell(f); rewind(f);
+    char *s = calloc(1, n + 1); fread(s, 1, n, f);
+    T_CONTAINS(s, "LN3\n");
+    free(s); fclose(f);
+}

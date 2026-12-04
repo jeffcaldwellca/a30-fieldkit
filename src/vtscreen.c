@@ -9,6 +9,7 @@ struct vtscreen {
     int rows, cols;
     int alt;
     int cursor_hidden;
+    int quiet;             /* suppress the snapshot write on alt-screen exit */
     char *snap;            /* last text snapshot of the alternate screen */
     size_t snap_cap;
     vts_pushline_fn push_cb;
@@ -112,7 +113,7 @@ static int on_settermprop(VTermProp prop, VTermValue *val, void *user) {
             if (v->snap) v->snap[0] = 0;
         } else if (v->alt) {
             v->alt = 0;
-            write_snapshot(v);
+            if (!v->quiet) write_snapshot(v);
         }
     }
     return 1;
@@ -186,12 +187,27 @@ void vts_set_pushline_cb(vtscreen *v, vts_pushline_fn fn, void *user) {
     v->push_cb = fn; v->push_user = user;
 }
 
+void vts_reset_altscreen(vtscreen *v) {
+    if (!v->alt) return;
+    screen_text(v, &v->snap, &v->snap_cap);
+    vts_feed(v, "\x1b[?1049l", 8);       /* writes the snapshot, resumes line logging */
+}
+
 void vts_finish(vtscreen *v) {
     if (!v->out) return;
-    if (v->alt) { write_snapshot(v); return; }
+    int was_alt = v->alt;
+    if (was_alt) {
+        /* Leave the alternate screen quietly so the primary screen (the commands
+         * that led here) can be written first, then the full-screen snapshot. */
+        screen_text(v, &v->snap, &v->snap_cap);
+        v->quiet = 1;
+        vterm_input_write(v->vt, "\x1b[?1049l", 8);
+        v->quiet = 0;
+    }
     char *text = NULL; size_t cap = 0;
     screen_text(v, &text, &cap);
     fputs(text, v->out);
+    if (was_alt) write_snapshot(v);
     fflush(v->out);
     free(text);
 }

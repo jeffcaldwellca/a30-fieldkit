@@ -16,6 +16,9 @@ void vts_set_pushline_cb(vtscreen *v, vts_pushline_fn fn, void *user);
 const char *vts_row_text(vtscreen *v, int row, char *buf, size_t n);
 int vts_altscreen(vtscreen *v);
 int vts_cursor_visible(vtscreen *v);
+/* Ends an alternate screen that nothing is using any more (e.g. a stray ESC[?1049h
+ * after which the shell is back in the foreground): snapshot it, resume logging. */
+void vts_reset_altscreen(vtscreen *v);
 /* Writes the current screen to the transcript (trailing blank lines trimmed). */
 void vts_finish(vtscreen *v);
 void vts_free(vtscreen *v);

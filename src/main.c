@@ -1,7 +1,12 @@
 #include "config.h"
 #include "gfx.h"
 #include "keyboard.h"
+#include "netinfo.h"
 #include "platform.h"
+#include "presets.h"
+#include "sshd.h"
+#include "timesrc.h"
+#include "ui_presets.h"
 #include "term.h"
 #include "transcript.h"
 #include <limits.h>
@@ -32,7 +37,11 @@ typedef struct {
     int quit;
     char screenshot[512]; long screenshot_at;
     char demo_type[512]; long demo_at;
+    char press[256]; long press_at; int press_pos;
     char env_home[600], env_env[600];
+    ui_presets *ui;
+    preset presets[32];
+    netinfo ni; long ni_at;
 } app;
 
 static long now_ms(void) {
@@ -54,13 +63,13 @@ static void exe_dir(char *out, size_t n) {
     snprintf(out, n, "%s", path[0] ? path : ".");
 }
 
+static const netinfo *net(app *a) {
+    if (now_ms() - a->ni_at > 5000 || !a->ni_at) { netinfo_read(a->cfg.iface, &a->ni); a->ni_at = now_ms(); }
+    return &a->ni;
+}
+
 static void fill_context(app *a, log_context *ctx) {
-    memset(ctx, 0, sizeof *ctx);
-    time_t t = time(NULL);
-    struct tm tm; localtime_r(&t, &tm);
-    strftime(ctx->time_iso, sizeof ctx->time_iso, "%Y-%m-%dT%H:%M:%S%z", &tm);
-    snprintf(ctx->time_source, sizeof ctx->time_source, "%s", a->cfg.is_device ? "unsynced" : "system");
-    snprintf(ctx->iface, sizeof ctx->iface, "%s", a->cfg.iface);
+    log_context_fill(ctx, net(a), a->cfg.iface);
 }
 
 /* ---- terminal geometry and lifecycle ---- */
@@ -125,8 +134,15 @@ static void draw_status(app *a) {
     time_t t = time(NULL);
     struct tm tm; localtime_r(&t, &tm);
     strftime(clock, sizeof clock, "%H:%M", &tm);
-    snprintf(right, sizeof right, "%s %s", a->cfg.sessions_log ? "LOG" : "", clock);
-    gfx_text(c, c->w - 4 - (int)strlen(right) * FK_CELL_W, 0, right, FK_FG, 0x0B0F12);
+    char ip[20] = "offline";
+    const netinfo *ni = net(a);
+    if (ni->ip) snprintf(ip, sizeof ip, "%u.%u.%u.%u", ni->ip >> 24, (ni->ip >> 16) & 255, (ni->ip >> 8) & 255, ni->ip & 255);
+    char ssh[24] = "";
+    if (sshd_running()) snprintf(ssh, sizeof ssh, "SSH:%d ", a->cfg.ssh_port);
+    snprintf(right, sizeof right, "%s  %s%s%s%s", ip, ssh, a->cfg.sessions_log ? "LOG " : "", clock,
+             timesrc_kind() == TS_UNSYNCED ? "!" : "");
+    gfx_text(c, c->w - 4 - (int)strlen(right) * FK_CELL_W, 0, right,
+             timesrc_kind() == TS_UNSYNCED ? FK_WARN : FK_FG, 0x0B0F12);
 }
 
 static void draw_term_mode(app *a) {
@@ -143,8 +159,7 @@ static void draw_term_mode(app *a) {
 }
 
 static void draw_presets_mode(app *a) {
-    gfx_fill(a->c, 0, STATUS_H, a->c->w, a->c->h - STATUS_H, FK_BG);
-    gfx_text(a->c, 16, STATUS_H + 32, "Presets", FK_FG, FK_BG);
+    uip_draw(a->ui, a->c, STATUS_H);
 }
 
 static void render(app *a) {
@@ -194,6 +209,7 @@ static void term_button(app *a, fk_button b) {
 
 static void handle_button(app *a, fk_button b) {
     if (a->mode == MODE_TERM) term_button(a, b);
+    else uip_button(a->ui, b);
 }
 
 static void handle_input(app *a, const fk_input *in) {
@@ -222,13 +238,45 @@ static void handle_input(app *a, const fk_input *in) {
     handle_button(a, in->btn);
 }
 
+/* Debug: --press "down,down,a" injects one button every 300 ms. */
+static void debug_press(app *a) {
+    static const char *names[FK_BTN_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "y",
+                                              "l1", "l2", "r1", "r2", "start", "select", "menu"};
+    char tok[16];
+    int n = 0;
+    while (a->press[a->press_pos] && a->press[a->press_pos] != ',' && n < 15) tok[n++] = a->press[a->press_pos++];
+    tok[n] = 0;
+    if (a->press[a->press_pos] == ',') a->press_pos++;
+    for (int b = 0; b < FK_BTN_COUNT; b++)
+        if (!strcmp(tok, names[b])) {
+            if (b == FK_BTN_MENU) a->mode = a->mode == MODE_TERM ? MODE_PRESETS : MODE_TERM;
+            else handle_button(a, (fk_button)b);
+        }
+    a->press_at = a->press[a->press_pos] ? now_ms() + 300 : 0;
+}
+
 /* ---- main ---- */
+
+/* Bundled tools first on PATH; data paths for nmap and curl (device layout, harmless on Mac). */
+static void setup_env(app *a) {
+    char v[2048];
+    const char *old = getenv("PATH");
+    snprintf(v, sizeof v, "%s/bin:%s", a->cfg.app_dir, old ? old : "/usr/bin:/bin");
+    setenv("PATH", v, 1);
+    setenv("FK_HOME", a->cfg.app_dir, 1);
+    if (a->cfg.is_device) {
+        snprintf(v, sizeof v, "%s/share/nmap", a->cfg.app_dir);
+        setenv("NMAPDIR", v, 1);
+        snprintf(v, sizeof v, "%s/share/ca-certificates.crt", a->cfg.app_dir);
+        setenv("CURL_CA_BUNDLE", v, 1);
+    }
+}
 
 static void on_signal(int s) { (void)s; }
 
 static void usage(void) {
     fprintf(stderr, "usage: fieldkit [--app-dir DIR] [--probe] [--log-shell] [--version]\n"
-                    "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT]\n");
+                    "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT] [--presets] [--press a,b,...]\n");
 }
 
 int main(int argc, char **argv) {
@@ -250,6 +298,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) snprintf(a->screenshot, sizeof a->screenshot, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--after") && i + 1 < argc) after = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--type") && i + 1 < argc) snprintf(a->demo_type, sizeof a->demo_type, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--press") && i + 1 < argc) snprintf(a->press, sizeof a->press, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--presets")) a->mode = MODE_PRESETS;
         else { usage(); return 2; }
     }
     char path[700], err[256] = "";
@@ -262,10 +312,26 @@ int main(int argc, char **argv) {
     if (plat_init(&a->cfg)) return 1;
     a->c = gfx_canvas_new(FK_W, FK_H);
     kb_init(&a->kb);
+    setup_env(a);
+    timesrc_init(a->cfg.is_device);
+    snprintf(path, sizeof path, "%s/presets.conf", a->cfg.app_dir);
+    int np = presets_load(path, a->presets, 32, err, sizeof err);
+    a->ui = uip_new(&a->cfg, a->presets, np);
+    if (np < 0) {
+        char m[400];
+        snprintf(m, sizeof m, "presets.conf: %s", err);
+        uip_show_message(a->ui, m);
+    }
+    if (a->cfg.is_device && net(a)->ip) {
+        char busybox[600];
+        snprintf(busybox, sizeof busybox, "%s/bin/busybox", a->cfg.app_dir);
+        timesrc_ntp_start(busybox, a->cfg.ntp_server, 15);
+    }
     start_shell(a);
     long start = now_ms();
     if (a->screenshot[0]) a->screenshot_at = start + after;
     if (a->demo_type[0]) a->demo_at = start + 400;
+    if (a->press[0]) a->press_at = start + 400;
 
     while (!a->quit) {
         long now = now_ms();
@@ -276,7 +342,9 @@ int main(int argc, char **argv) {
             term_send(a->t, &act);
             a->demo_at = 0;
         }
+        if (a->press_at && now >= a->press_at) debug_press(a);
         if (a->t && term_pump(a->t) < 0) end_shell(a);
+        uip_tick(a->ui);
         render(a);
         if (a->screenshot_at && now >= a->screenshot_at) {
             write_bmp(a->c, a->screenshot);
@@ -284,7 +352,8 @@ int main(int argc, char **argv) {
         }
         int fds[4], nfds = 0;
         if (a->t) fds[nfds++] = term_fd(a->t);
-        int timeout = 100;
+        nfds += uip_fds(a->ui, fds + nfds, 4 - nfds);
+        int timeout = uip_busy(a->ui) ? 50 : 100;
         if (a->held) { long d = a->next_repeat - now; timeout = d < 0 ? 0 : (d < timeout ? (int)d : timeout); }
         if (a->menu_down) timeout = 20;
         fk_input in[16];
@@ -292,6 +361,8 @@ int main(int argc, char **argv) {
         for (int i = 0; i < n; i++) handle_input(a, &in[i]);
     }
     end_shell(a);
+    uip_free(a->ui);
+    if (!a->cfg.ssh_keep_running) sshd_stop();
     gfx_canvas_free(a->c);
     plat_shutdown();
     return 0;

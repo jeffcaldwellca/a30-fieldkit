@@ -99,3 +99,18 @@ void rotate_blit(const fk_canvas *src, uint8_t *dst, int dst_w, int dst_h, int s
         }
     }
 }
+
+void expand_tabs(const char *in, char *out, size_t n) {
+    size_t len = 0;
+    int col = 0;
+    if (!n) return;
+    for (const char *p = in; *p && len + 1 < n; p++) {
+        if (*p == '\t') {
+            do { out[len++] = ' '; col++; } while (col % 8 && len + 1 < n);
+        } else {
+            out[len++] = *p;
+            if (((unsigned char)*p & 0xC0) != 0x80) col++;
+        }
+    }
+    out[len] = 0;
+}

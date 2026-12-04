@@ -35,3 +35,13 @@ TEST(fill_clips) {
     gfx_canvas_free(c);
     T_EQ_INT(ones, 100);
 }
+
+TEST(expand_tabs_to_8) {
+    char out[64];
+    expand_tabs("Server:\t\t1.2.3.4", out, sizeof out);
+    T_EQ_STR(out, "Server:         1.2.3.4");
+    expand_tabs("\tx", out, sizeof out);
+    T_EQ_STR(out, "        x");
+    expand_tabs("abcdefgh\tz", out, 12);
+    T_EQ_STR(out, "abcdefgh   ");
+}

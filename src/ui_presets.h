@@ -1,0 +1,29 @@
+#ifndef FK_UI_PRESETS_H
+#define FK_UI_PRESETS_H
+#include "config.h"
+#include "fk.h"
+#include "netinfo.h"
+#include "presets.h"
+#include "gfx.h"
+
+typedef enum { UI_LIST, UI_PICK_LIST, UI_PICK_TARGET, UI_CONFIRM, UI_RUNNING, UI_DONE, UI_SET_TIME, UI_MESSAGE } ui_screen;
+typedef struct ui_presets ui_presets;
+
+ui_presets *uip_new(fk_config *cfg, preset *p, int n);
+void uip_free(ui_presets *u);
+void uip_button(ui_presets *u, fk_button b);
+void uip_tick(ui_presets *u);
+void uip_draw(ui_presets *u, fk_canvas *c, int y0);
+ui_screen uip_screen(ui_presets *u);
+const char *uip_confirm_command(ui_presets *u);
+const char *uip_last_log(ui_presets *u);
+const char *uip_message(ui_presets *u);
+int uip_pick_count(ui_presets *u);
+const char *uip_pick_item(ui_presets *u, int i);
+int uip_fds(ui_presets *u, int *fds, int max);   /* fds to wait on (running preset) */
+int uip_busy(ui_presets *u);                     /* a preset is running */
+void uip_cancel_all(ui_presets *u);              /* cancel + finish a running preset (app exit) */
+void uip_show_message(ui_presets *u, const char *text);
+void uip_set_netinfo_for_test(ui_presets *u, const netinfo *ni);
+const netinfo *uip_netinfo(ui_presets *u);
+#endif

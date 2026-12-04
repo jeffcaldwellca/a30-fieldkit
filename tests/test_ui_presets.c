@@ -1,0 +1,187 @@
+#include "t.h"
+#include "../src/ui_presets.h"
+#include "../src/timesrc.h"
+#include "../src/transcript.h"
+#include <ctype.h>
+#include <dirent.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+static char dir[256];
+static fk_config cfg;
+static preset P[8];
+static int NP;
+
+static void put(const char *rel, const char *text) {
+    char p[512]; snprintf(p, sizeof p, "%s/%s", dir, rel);
+    char d[512]; snprintf(d, sizeof d, "%s", p); *strrchr(d, '/') = 0; mkdirs(d);
+    FILE *f = fopen(p, "w"); fputs(text, f); fclose(f);
+}
+
+static ui_presets *setup(const char *presets_text) {
+    snprintf(dir, sizeof dir, "/tmp/fk_ui_XXXXXX");
+    mkdtemp(dir);
+    put("presets.conf", presets_text);
+    config_defaults(&cfg, 0);
+    snprintf(cfg.app_dir, sizeof cfg.app_dir, "%s", dir);
+    char err[200], path[512];
+    snprintf(path, sizeof path, "%s/presets.conf", dir);
+    NP = presets_load(path, P, 8, err, sizeof err);
+    timesrc_init(0);
+    return uip_new(&cfg, P, NP);
+}
+
+static void teardown(ui_presets *u) {
+    uip_free(u);
+    char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir); system(cmd);
+}
+
+static int count_logs(void) {
+    char p[512]; snprintf(p, sizeof p, "%s/logs", dir);
+    DIR *d = opendir(p); if (!d) return 0;
+    int n = 0; struct dirent *e;
+    while ((e = readdir(d))) if (strstr(e->d_name, ".log")) n++;
+    closedir(d);
+    return n;
+}
+
+static long now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
+
+TEST(ui_none_preset_runs_and_logs) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo uitest\n");
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    T_EQ_STR(uip_confirm_command(u), "echo uitest");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_RUNNING);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    char *log = read_file(uip_last_log(u), NULL);
+    T_CONTAINS(log, "# FieldKit preset\n");
+    T_CONTAINS(log, "preset: hello\n");
+    T_CONTAINS(log, "command: echo uitest\n");
+    T_CONTAINS(log, "uitest\n--- exit 0 (");
+    free(log);
+    teardown(u);
+}
+
+TEST(ui_bad_target_file_refuses) {
+    ui_presets *u = setup("[preset ports]\nname = Ports\ntarget = target-list\ncmd = echo {targets_file}\n");
+    put("targets/bad.txt", "10.0.0.1\nnot a host!\n");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_PICK_LIST);
+    T_EQ_INT(uip_pick_count(u), 1);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_CONTAINS(uip_message(u), "bad.txt: line 2");
+    T_EQ_INT(count_logs(), 0);
+    teardown(u);
+}
+
+TEST(ui_target_list_runs_with_file) {
+    ui_presets *u = setup("[preset ports]\nname = Ports\ntarget = target-list\ncmd = cat {targets_file}\n");
+    put("targets/lab.txt", "10.0.0.1\n");
+    uip_button(u, FK_BTN_A);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    T_CONTAINS(uip_confirm_command(u), "/targets/lab.txt'");
+    teardown(u);
+}
+
+TEST(ui_subnet_too_large_message) {
+    ui_presets *u = setup("[preset fh]\nname = Find\ntarget = current-subnet\ncmd = echo {subnet}\n");
+    netinfo ni = {"en0", 0x0A000005, 16, "10.0.0.1", "-"};
+    uip_set_netinfo_for_test(u, &ni);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_CONTAINS(uip_message(u), "larger than /22");
+    uip_button(u, FK_BTN_B);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    teardown(u);
+}
+
+TEST(ui_subnet_not_connected) {
+    ui_presets *u = setup("[preset fh]\nname = Find\ntarget = current-subnet\ncmd = echo {subnet}\n");
+    netinfo ni = {"en0", 0, 0, "-", "-"};
+    uip_set_netinfo_for_test(u, &ni);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_CONTAINS(uip_message(u), "Not connected");
+    teardown(u);
+}
+
+TEST(ui_back_returns) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    uip_button(u, FK_BTN_B);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    teardown(u);
+}
+
+TEST(ui_single_target_sources) {
+    ui_presets *u = setup("[preset dns]\nname = DNS\ntarget = single-target\ncmd = echo {target}\n");
+    put("targets/lab.txt", "10.0.0.7\nprinter.lan\n10.0.0.0/24\n10.0.0.9/32\n");
+    put("state/hosts-192.168.1.0_24.txt", "192.168.1.50\n");
+    netinfo ni = {"en0", 0xC0A80117, 24, "192.168.1.1", "Lab"};
+    uip_set_netinfo_for_test(u, &ni);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_PICK_TARGET);
+    T_EQ_INT(uip_pick_count(u), 5);
+    T_EQ_STR(uip_pick_item(u, 0), "10.0.0.7");
+    T_EQ_STR(uip_pick_item(u, 1), "printer.lan");
+    T_EQ_STR(uip_pick_item(u, 2), "10.0.0.9/32");
+    T_EQ_STR(uip_pick_item(u, 3), "gateway 192.168.1.1");
+    T_EQ_STR(uip_pick_item(u, 4), "192.168.1.50");
+    uip_button(u, FK_BTN_DOWN); uip_button(u, FK_BTN_DOWN); uip_button(u, FK_BTN_DOWN);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    T_EQ_STR(uip_confirm_command(u), "echo '192.168.1.1'");
+    teardown(u);
+}
+
+TEST(ui_running_cancel) {
+    ui_presets *u = setup("[preset slow]\nname = Slow\ntarget = none\ncmd = sleep 30\n");
+    uip_button(u, FK_BTN_A);
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_RUNNING);
+    uip_button(u, FK_BTN_B);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    char *log = read_file(uip_last_log(u), NULL);
+    T_CONTAINS(log, "--- cancelled (");
+    free(log);
+    teardown(u);
+}
+
+TEST(timesrc_label_unsynced) {
+    timesrc_init(1);
+    char l[96];
+    timesrc_label(l, sizeof l);
+    T_EQ_STR(l, "unsynced \xe2\x80\x94 device clock not verified");
+    timesrc_init(0);
+    timesrc_label(l, sizeof l);
+    T_EQ_STR(l, "system");
+}
+
+TEST(timesrc_context_iso) {
+    timesrc_init(0);
+    log_context c;
+    netinfo ni = {"wlan0", 0xC0A80117, 24, "192.168.1.1", "Lab"};
+    log_context_fill(&c, &ni, "wlan0");
+    const char *s = c.time_iso;
+    T_EQ_INT(strlen(s), 24);
+    const char *pat = "dddd-dd-ddTdd:dd:dd+dddd";
+    for (int i = 0; i < 24; i++) {
+        if (pat[i] == 'd') T_ASSERT(isdigit((unsigned char)s[i]));
+        else if (pat[i] == '+') T_ASSERT(s[i] == '+' || s[i] == '-');
+        else T_ASSERT(s[i] == pat[i]);
+    }
+    T_EQ_STR(c.ip_cidr, "192.168.1.23/24");
+    T_EQ_STR(c.ssid, "Lab");
+    T_EQ_STR(c.time_source, "system");
+}

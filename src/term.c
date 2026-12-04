@@ -108,9 +108,12 @@ int term_pump(term *t) {
         ssize_t n = read(t->fd, buf, sizeof buf);
         if (n > 0) { vts_feed(t->vs, buf, (size_t)n); total += (int)n; if (t->scroll) t->scroll = 0; continue; }
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
-        /* EOF or EIO: the child side is gone. */
-        if (waitpid(t->pid, &t->status, WNOHANG) == t->pid || n == 0 || errno == EIO) {
-            if (!t->exited && waitpid(t->pid, &t->status, 0) == t->pid) t->exited = 1;
+        /* EOF or EIO: nothing holds the pty any more, so the shell is gone or going.
+         * Note the exit without reaping; term_close() sweeps the session, then reaps. */
+        if (n == 0 || errno == EIO) {
+            siginfo_t si;
+            memset(&si, 0, sizeof si);
+            waitid(P_PID, (id_t)t->pid, &si, WEXITED | WNOWAIT);
             t->exited = 1;
             return -1;
         }
@@ -222,6 +225,8 @@ int term_close(term *t) {
     if (!t) return -1;
     if (!t->exited) {
         term_pump(t);
+    }
+    if (!t->exited) {
         close(t->fd);   /* hangs up the pty: SIGHUP to the foreground job */
         t->fd = -1;
         /* The shell leads its own session; background jobs sit in other process
@@ -229,23 +234,17 @@ int term_close(term *t) {
         kill_session(t->pid, SIGHUP);
         kill(t->pid, SIGHUP);
         long end = ms_now() + 500;
-        while (ms_now() < end) {
-            if (waitpid(t->pid, &t->status, WNOHANG) == t->pid) { t->exited = 1; break; }
-            usleep(10000);
-        }
-        if (!t->exited) {
-            kill_session(t->pid, SIGKILL);
-            kill(t->pid, SIGKILL);
-            waitpid(t->pid, &t->status, 0);
-            t->exited = 1;
-        }
+        while (ms_now() < end && !child_exited(t->pid)) usleep(10000);
     } else if (t->fd >= 0) {
         close(t->fd);
+        t->fd = -1;
     }
-    /* Jobs that ignored SIGHUP (nohup, or a shell that exited by itself): sweep the
-     * session a moment later. getsid() still matches after the leader is gone. */
-    usleep(100000);
+    /* Sweep what's left (jobs that ignore SIGHUP, or a shell that ignored it). The
+     * leader hasn't been reaped, so its pid and session id can't have been reused. */
+    if (!child_exited(t->pid)) usleep(100000);
     kill_session(t->pid, SIGKILL);
+    kill(t->pid, SIGKILL);
+    waitpid(t->pid, &t->status, 0);
     vts_finish(t->vs);
     vts_free(t->vs);
     int code = WIFEXITED(t->status) ? WEXITSTATUS(t->status) : 128 + WTERMSIG(t->status);

@@ -110,6 +110,7 @@ int logshell_main(const fk_config *cfg) {
     pid_t pid = forkpty(&master, NULL, NULL, &ws);
     if (pid < 0) { perror("fieldkit: forkpty"); return 1; }
     if (pid == 0) {
+        signal(SIGPIPE, SIG_DFL);
         const char *base = strrchr(cfg->shell, '/');
         base = base ? base + 1 : cfg->shell;
         if (cmd && *cmd) execl(cfg->shell, base, "-c", cmd, (char *)NULL);
@@ -117,6 +118,7 @@ int logshell_main(const fk_config *cfg) {
         _exit(127);
     }
 
+    fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);
     struct termios saved;
     if (have_tty) {
         tcgetattr(0, &saved);
@@ -133,7 +135,7 @@ int logshell_main(const fk_config *cfg) {
     vtscreen *vs = log ? vts_new(ws.ws_row, ws.ws_col, log) : NULL;
     long start = ms_now();
     char buf[16384];
-    int in_open = 1, status = 0, disconnected = 0;
+    int in_open = 1, status = 0, disconnected = 0, exited = 0;
     for (;;) {
         if (gone) { disconnected = 1; break; }
         if (winch) {
@@ -161,30 +163,34 @@ int logshell_main(const fk_config *cfg) {
             else if (n < 0 && errno != EINTR && errno != EAGAIN && have_tty) { disconnected = 1; break; }
             else in_open = 0;   /* client closed stdin; keep relaying output */
         }
-        if (waitpid(pid, &status, WNOHANG) == pid) {
-            /* drain whatever is left */
+        if (child_exited(pid)) {
+            /* drain whatever is left (non-blocking: a background job may hold the pty) */
             ssize_t n;
             while ((n = read(master, buf, sizeof buf)) > 0) {
-                write_all(1, buf, (size_t)n);
                 if (vs) vts_feed(vs, buf, (size_t)n);
+                write_all(1, buf, (size_t)n);
             }
-            pid = 0;
+            exited = 1;
             break;
         }
     }
-    if (pid > 0 && disconnected) {
-        /* Hang up the shell and everything in its session, keep what it printed. */
+    if (disconnected && !exited) {
+        /* Hang up the shell and its session; keep what it prints for up to 1 s. */
         kill_session(pid, SIGHUP);
         long end = ms_now() + 1000;
-        while (ms_now() < end && waitpid(pid, &status, WNOHANG) != pid) {
-            ssize_t n = read(master, buf, sizeof buf);
-            if (n > 0 && vs) vts_feed(vs, buf, (size_t)n);
-            else usleep(20000);
+        while (ms_now() < end && !child_exited(pid)) {
+            struct pollfd pm = {master, POLLIN, 0};
+            if (poll(&pm, 1, 100) > 0) {
+                ssize_t n = read(master, buf, sizeof buf);
+                if (n > 0 && vs) vts_feed(vs, buf, (size_t)n);
+            }
         }
-        if (waitpid(pid, &status, WNOHANG) != pid) { kill_session(pid, SIGKILL); waitpid(pid, &status, 0); }
-        pid = 0;
     }
-    if (pid > 0) waitpid(pid, &status, 0);
+    /* Nothing from this session outlives it (background jobs, HUP-ignorers). The
+     * leader is not reaped yet, so its pid/session id can't have been reused. */
+    kill_session(pid, SIGKILL);
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
     if (have_tty && !disconnected) tcsetattr(0, TCSANOW, &saved);
     close(master);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);

@@ -262,3 +262,34 @@ TEST(logshell_disconnect_keeps_transcript) {
     free(log);
     rmrf(app);
 }
+
+TEST(logshell_disconnect_with_hup_ignored_still_finishes) {
+    char app[64];
+    mktmp(app);
+    put(app, "fieldkit.conf", "[terminal]\nshell = /bin/sh\n", 0644);
+    int fd;
+    pid_t pid = forkpty(&fd, NULL, NULL, NULL);
+    if (pid == 0) {
+        setenv("SSH_CLIENT", "10.3.3.3 5555 2222", 1);
+        setenv("SSH_ORIGINAL_COMMAND", "trap '' HUP; echo READY; sleep 100", 1);
+        execl("build/fieldkit", "fieldkit", "--log-shell", "--app-dir", app, (char *)NULL);
+        _exit(127);
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    char buf[4096];
+    long end = now_ms() + 1500;
+    while (now_ms() < end) { if (read(fd, buf, sizeof buf) <= 0) usleep(20000); }
+    close(fd);
+    int st = 0, exited = 0;
+    end = now_ms() + 5000;
+    while (now_ms() < end) { if (waitpid(pid, &st, WNOHANG) == pid) { exited = 1; break; } usleep(20000); }
+    if (!exited) { kill(pid, SIGKILL); waitpid(pid, &st, 0); }
+    T_EQ_INT(exited, 1);
+    char *log = find_log(app, "-ssh.log");
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, "READY");
+    T_CONTAINS(log, "--- disconnected (");
+    free(log);
+    rmrf(app);
+    system("pkill -f 'sleep 100' 2>/dev/null");
+}

@@ -34,6 +34,8 @@ typedef struct fk_config {
 void config_defaults(fk_config *c, int is_device);
 /* Missing file is not an error; unknown keys are ignored. */
 int config_load(fk_config *c, const char *path, char *err, size_t errlen);
+/* Appends in, single-quoted for sh, to out (which holds *len bytes). -1 if it won't fit. */
+int shell_quote_append(char *out, size_t n, size_t *len, const char *in);
 /* PATH with the bundled tools first, plus FK_HOME and tool data paths. */
 void fk_setup_env(const fk_config *c);
 /* Returns the fk_button for a Linux evdev key code, or -1. */

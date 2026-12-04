@@ -201,3 +201,24 @@ char *read_private_file(const char *path) {
     close(fd);
     return buf;
 }
+
+int shell_quote_append(char *out, size_t n, size_t *len, const char *in) {
+    size_t l = *len;
+    if (l + 1 >= n) return -1;
+    out[l++] = '\'';
+    for (const char *p = in; *p; p++) {
+        if (*p == '\'') {
+            if (l + 4 >= n) return -1;
+            memcpy(out + l, "'\\''", 4);
+            l += 4;
+        } else {
+            if (l + 1 >= n) return -1;
+            out[l++] = *p;
+        }
+    }
+    if (l + 2 > n) return -1;
+    out[l++] = '\'';
+    out[l] = 0;
+    *len = l;
+    return 0;
+}

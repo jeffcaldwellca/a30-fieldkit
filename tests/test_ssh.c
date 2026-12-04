@@ -293,3 +293,11 @@ TEST(logshell_disconnect_with_hup_ignored_still_finishes) {
     rmrf(app);
     system("pkill -f 'sleep 100' 2>/dev/null");
 }
+
+TEST(ssh_forced_command_quotes_paths) {
+    char out[512];
+    T_EQ_INT(sshd_forced_command("/mnt/SD CARD/App/Field Kit", out, sizeof out), 0);
+    T_EQ_STR(out, "'/mnt/SD CARD/App/Field Kit/fieldkit' --log-shell --app-dir '/mnt/SD CARD/App/Field Kit'");
+    T_EQ_INT(sshd_forced_command("/a/it's", out, sizeof out), 0);
+    T_EQ_STR(out, "'/a/it'\\''s/fieldkit' --log-shell --app-dir '/a/it'\\''s'");
+}

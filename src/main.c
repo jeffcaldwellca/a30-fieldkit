@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -303,6 +304,9 @@ int main(int argc, char **argv) {
 #else
         0;
 #endif
+    /* Predictable permissions for logs, state and dropbear's pid file whatever
+     * umask the launcher left (a 0666 pid file would be rejected as untrusted). */
+    umask(022);
     config_defaults(&a->cfg, is_device);
     exe_dir(a->cfg.app_dir, sizeof a->cfg.app_dir);
     int probe = 0, logshell = 0, ssh_cmd = 0, after = 1500;

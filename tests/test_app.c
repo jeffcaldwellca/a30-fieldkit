@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static long now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
 
@@ -75,6 +76,28 @@ TEST(app_session_log_not_inherited_by_shell) {
     char *log = session_log(app);
     T_ASSERT(log != NULL);
     T_CONTAINS(log, "LEAK:0");
+    free(log);
+    char c[200]; snprintf(c, sizeof c, "rm -rf '%s'", app); system(c);
+}
+
+TEST(app_sets_umask_022) {
+    char app[64]; strcpy(app, "/tmp/fk_app_XXXXXX"); mkdtemp(app);
+    char conf[128]; snprintf(conf, sizeof conf, "%s/fieldkit.conf", app);
+    FILE *f = fopen(conf, "w"); fputs("[terminal]\nshell = /bin/sh\n", f); fclose(f);
+    pid_t pid = fork();
+    if (pid == 0) {
+        umask(0);
+        setenv("SDL_VIDEODRIVER", "dummy", 1);
+        setenv("SDL_NO_SIGNAL_HANDLERS", "1", 1);
+        execl("build/fieldkit", "fieldkit", "--app-dir", app, "--type", "echo MASK:$(umask)\r", (char *)NULL);
+        _exit(127);
+    }
+    usleep(2000000);
+    kill(pid, SIGTERM);
+    int st; waitpid(pid, &st, 0);
+    char *log = session_log(app);
+    T_ASSERT(log != NULL);
+    T_CONTAINS(log, "MASK:0022");
     free(log);
     char c[200]; snprintf(c, sizeof c, "rm -rf '%s'", app); system(c);
 }

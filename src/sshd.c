@@ -153,6 +153,18 @@ static int run_wait(char *const argv[]) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+int sshd_forced_command(const char *app_dir, char *out, size_t n) {
+    char exe[1024];
+    size_t len = 0;
+    snprintf(exe, sizeof exe, "%s/fieldkit", app_dir);
+    if (shell_quote_append(out, n, &len, exe)) return -1;
+    const char *mid = " --log-shell --app-dir ";
+    if (len + strlen(mid) + 1 > n) return -1;
+    memcpy(out + len, mid, strlen(mid) + 1);
+    len += strlen(mid);
+    return shell_quote_append(out, n, &len, app_dir);
+}
+
 int sshd_start(const fk_config *cfg, char *err, size_t n) {
     if (!cfg->is_device) { snprintf(err, n, "SSH runs on the device only"); return -1; }
     if (sshd_running()) return 0;
@@ -168,7 +180,7 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
     snprintf(hostkey, sizeof hostkey, "%s/ssh/hostkey_ed25519", cfg->app_dir);
     snprintf(dropbear, sizeof dropbear, "%s/bin/dropbear", cfg->app_dir);
     snprintf(keygen, sizeof keygen, "%s/bin/dropbearkey", cfg->app_dir);
-    snprintf(forced, sizeof forced, "%s/fieldkit --log-shell --app-dir %s", cfg->app_dir, cfg->app_dir);
+    if (sshd_forced_command(cfg->app_dir, forced, sizeof forced)) { snprintf(err, n, "App folder path is too long"); return -1; }
     snprintf(port, sizeof port, "%d", cfg->ssh_port);
     if (access(hostkey, R_OK)) {
         char *kg[] = {keygen, "-t", "ed25519", "-f", hostkey, NULL};

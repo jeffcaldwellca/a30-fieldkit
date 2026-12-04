@@ -16,6 +16,8 @@ pid_t sshd_read_pid_file(const char *path);
 /* 1 only if pid is a running dropbear (Linux /proc check). */
 int sshd_pid_is_dropbear(pid_t pid);
 int sshd_stage_keys(const char *app_dir, const char *stage_dir, char *err, size_t n);
+/* Dropbear's forced command (run by the login shell), with paths shell-quoted. */
+int sshd_forced_command(const char *app_dir, char *out, size_t n);
 int sshd_start(const fk_config *cfg, char *err, size_t n);
 int sshd_running(void);
 void sshd_stop(void);

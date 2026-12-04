@@ -6,6 +6,7 @@
 #include "platform.h"
 #include "presets.h"
 #include "sshd.h"
+#include "sysinfo.h"
 #include "timesrc.h"
 #include "ui_presets.h"
 #include "term.h"
@@ -45,6 +46,9 @@ typedef struct {
     preset presets[32];
     netinfo ni; long ni_at;
     uint32_t last_ip;
+    int dirty;
+    sysinfo si; long si_at;
+    long last_second;
 } app;
 
 static long now_ms(void) {
@@ -128,28 +132,77 @@ static void end_shell(app *a) {
 
 /* ---- drawing ---- */
 
+#define BAR_BG 0x0B0F12
+
+static const sysinfo *sys(app *a) {
+    if (!a->si_at || now_ms() - a->si_at > 10000) { sysinfo_read(a->cfg.iface, &a->si); a->si_at = now_ms(); }
+    return &a->si;
+}
+
+/* Draws right-to-left; returns the new right edge. */
+static int draw_text_left_of(fk_canvas *c, int right, const char *s, uint32_t fg) {
+    int w = (int)strlen(s) * FK_CELL_W;
+    gfx_text(c, right - w, 0, s, fg, BAR_BG);
+    return right - w;
+}
+
+static int draw_battery(fk_canvas *c, int right, const sysinfo *si) {
+    if (si->battery < 0) return right;
+    char pct[8];
+    snprintf(pct, sizeof pct, "%d%%", si->battery);
+    uint32_t col = si->charging ? FK_ACCENT : si->battery <= 15 ? FK_ERR : si->battery <= 30 ? FK_WARN : FK_FG;
+    right = draw_text_left_of(c, right, pct, col) - 3;
+    int x = right - 20, y = 4;
+    gfx_fill(c, x, y, 18, 9, col);                 /* outline */
+    gfx_fill(c, x + 1, y + 1, 16, 7, BAR_BG);
+    gfx_fill(c, x + 18, y + 3, 2, 3, col);         /* nub */
+    int fill = si->battery * 14 / 100;
+    if (fill < 1 && si->battery > 0) fill = 1;
+    gfx_fill(c, x + 2, y + 2, fill, 5, col);
+    return x - 6;
+}
+
+static int draw_wifi(fk_canvas *c, int right, const sysinfo *si, int connected) {
+    if (si->wifi_bars < 0 && !connected) return right;
+    int bars = si->wifi_bars < 0 ? (connected ? 4 : 0) : si->wifi_bars;
+    int x = right - 15;
+    for (int i = 0; i < 4; i++) {
+        int h = 3 + i * 3;
+        gfx_fill(c, x + i * 4, 14 - h, 3, h, i < bars ? (bars <= 1 ? FK_WARN : FK_FG) : 0x2A333C);
+    }
+    return x - 6;
+}
+
 static void draw_status(app *a) {
     fk_canvas *c = a->c;
-    gfx_fill(c, 0, 0, c->w, STATUS_H, 0x0B0F12);
+    gfx_fill(c, 0, 0, c->w, STATUS_H, BAR_BG);
     int x = 4;
-    x += 8 * gfx_text(c, x, 0, " TERMINAL ", a->mode == MODE_TERM ? 0x0B0F12 : FK_DIM,
-                      a->mode == MODE_TERM ? FK_ACCENT : 0x0B0F12);
+    x += 8 * gfx_text(c, x, 0, " TERMINAL ", a->mode == MODE_TERM ? BAR_BG : FK_DIM,
+                      a->mode == MODE_TERM ? FK_ACCENT : BAR_BG);
     x += 8;
-    gfx_text(c, x, 0, " PRESETS ", a->mode == MODE_PRESETS ? 0x0B0F12 : FK_DIM,
-             a->mode == MODE_PRESETS ? FK_ACCENT : 0x0B0F12);
-    char right[96], clock[16];
+    gfx_text(c, x, 0, " PRESETS ", a->mode == MODE_PRESETS ? BAR_BG : FK_DIM,
+             a->mode == MODE_PRESETS ? FK_ACCENT : BAR_BG);
+
+    /* right side, drawn right to left: clock, battery, Wi-Fi + IP, LOG, SSH */
+    char clock[16];
     time_t t = time(NULL);
     struct tm tm; localtime_r(&t, &tm);
     strftime(clock, sizeof clock, "%H:%M", &tm);
-    char ip[20] = "offline";
+    int unsynced = timesrc_kind() == TS_UNSYNCED;
+    if (unsynced) strcat(clock, "!");
+    int r = draw_text_left_of(c, c->w - 4, clock, unsynced ? FK_WARN : FK_FG) - 10;
+    r = draw_battery(c, r, sys(a));
     const netinfo *ni = net(a);
+    char ip[20] = "offline";
     if (ni->ip) snprintf(ip, sizeof ip, "%u.%u.%u.%u", ni->ip >> 24, (ni->ip >> 16) & 255, (ni->ip >> 8) & 255, ni->ip & 255);
-    char ssh[24] = "";
-    if (sshd_running()) snprintf(ssh, sizeof ssh, "SSH:%d ", a->cfg.ssh_port);
-    snprintf(right, sizeof right, "%s  %s%s%s%s", ip, ssh, a->cfg.sessions_log ? "LOG " : "", clock,
-             timesrc_kind() == TS_UNSYNCED ? "!" : "");
-    gfx_text(c, c->w - 4 - (int)strlen(right) * FK_CELL_W, 0, right,
-             timesrc_kind() == TS_UNSYNCED ? FK_WARN : FK_FG, 0x0B0F12);
+    r = draw_text_left_of(c, r, ip, ni->ip ? FK_FG : FK_DIM) - 4;
+    r = draw_wifi(c, r, sys(a), ni->ip != 0);
+    if (a->cfg.sessions_log) r = draw_text_left_of(c, r, "LOG", FK_DIM) - 8;
+    if (sshd_running()) {
+        char ssh[16];
+        snprintf(ssh, sizeof ssh, "SSH %d", a->cfg.ssh_port);
+        draw_text_left_of(c, r, ssh, FK_ACCENT);
+    }
 }
 
 static void draw_term_mode(app *a) {
@@ -362,17 +415,23 @@ int main(int argc, char **argv) {
     while (!a->quit && !g_quit) {
         long now = now_ms();
         if (a->menu_down && now - a->menu_t >= 800) break;   /* hold Menu: exit */
-        if (a->held && now >= a->next_repeat) { handle_button(a, a->held_btn); a->next_repeat = now + 80; }
+        if (a->held && now >= a->next_repeat) { handle_button(a, a->held_btn); a->next_repeat = now + 80; a->dirty = 1; }
         if (a->demo_at && now >= a->demo_at && a->t) {
             kb_action act = {KA_STRING, 0, 0, FK_KEY_NONE, a->demo_type};
             term_send(a->t, &act);
             a->demo_at = 0;
         }
-        if (a->press_at && now >= a->press_at) debug_press(a);
+        if (a->press_at && now >= a->press_at) { debug_press(a); a->dirty = 1; }
         auto_ntp(a);
-        if (a->t && term_pump(a->t) < 0) end_shell(a);
-        uip_tick(a->ui);
-        render(a);
+        if (a->t) {
+            int got = term_pump(a->t);
+            if (got < 0) { end_shell(a); a->dirty = 1; }
+            else if (got > 0) a->dirty = 1;
+        }
+        if (uip_tick(a->ui)) a->dirty = 1;
+        long sec = now / 1000;
+        if (sec != a->last_second) { a->last_second = sec; a->dirty = 1; }   /* clock, timers */
+        if (a->dirty || a->screenshot_at) { render(a); a->dirty = 0; }
         if (a->screenshot_at && now >= a->screenshot_at) {
             write_bmp(a->c, a->screenshot);
             break;
@@ -380,12 +439,15 @@ int main(int argc, char **argv) {
         int fds[4], nfds = 0;
         if (a->t) fds[nfds++] = term_fd(a->t);
         nfds += uip_fds(a->ui, fds + nfds, 4 - nfds);
-        int timeout = uip_busy(a->ui) ? 50 : 100;
+        /* Idle: sleep until the next second (clock); input and output wake us early. */
+        int timeout = (int)(1000 - now % 1000);
+        if (uip_busy(a->ui) && timeout > 50) timeout = 50;
         if (a->held) { long d = a->next_repeat - now; timeout = d < 0 ? 0 : (d < timeout ? (int)d : timeout); }
         if (a->menu_down) timeout = 20;
         fk_input in[16];
         int n = plat_poll(in, 16, timeout, fds, nfds);
         for (int i = 0; i < n; i++) handle_input(a, &in[i]);
+        if (n) a->dirty = 1;
     }
     end_shell(a);
     uip_free(a->ui);

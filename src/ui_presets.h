@@ -12,7 +12,8 @@ typedef struct ui_presets ui_presets;
 ui_presets *uip_new(fk_config *cfg, preset *p, int n);
 void uip_free(ui_presets *u);
 void uip_button(ui_presets *u, fk_button b);
-void uip_tick(ui_presets *u);
+/* Advances a running preset / clock sync; returns 1 if the screen needs redrawing. */
+int uip_tick(ui_presets *u);
 void uip_draw(ui_presets *u, fk_canvas *c, int y0);
 ui_screen uip_screen(ui_presets *u);
 const char *uip_confirm_command(ui_presets *u);

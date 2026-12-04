@@ -323,7 +323,8 @@ static void save_hosts(ui_presets *u) {
     out_line(u, note);
 }
 
-void uip_tick(ui_presets *u) {
+int uip_tick(ui_presets *u) {
+    int before_n = u->out_n, before_screen = u->screen, before_head = u->out_head;
     if (u->r) {
         if (runner_pump(u->r, out_line, u)) {
             double secs;
@@ -340,6 +341,7 @@ void uip_tick(ui_presets *u) {
         if (u->screen == UI_MESSAGE && strstr(u->msg, "Syncing"))
             message(u, UI_LIST, ntp == 0 ? "Clock synced over NTP." : "NTP sync failed. Check Wi-Fi, or use \"Set clock\".");
     }
+    return u->out_n != before_n || u->out_head != before_head || (int)u->screen != before_screen;
 }
 
 /* ---- buttons ---- */

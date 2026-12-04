@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define OUT_MAX 1500
 #define OUT_W 128
@@ -257,6 +258,7 @@ static void run(ui_presets *u) {
     log_header(u->log, "preset", &ctx, kv, 3);
     u->out_n = u->out_head = u->out_scroll = 0;
     u->cancelled = 0;
+    unlink(u->hosts_out);    /* never mistake an earlier run's results for this one's */
     u->r = runner_start(u->cmd, "/bin/sh", u->log);
     if (!u->r) { fclose(u->log); u->log = NULL; message(u, UI_LIST, "Could not start the command."); return; }
     u->screen = UI_RUNNING;
@@ -268,12 +270,23 @@ static void save_hosts(ui_presets *u) {
     static char ips[1024][48];
     int n = hosts_parse_grepable(g, ips, 1024);
     free(g);
+    /* Keep only valid addresses inside the subnet that was scanned. */
+    target net;
+    if (target_parse(u->subnet, &net)) return;
+    uint32_t mask = net.prefix == 0 ? 0 : 0xFFFFFFFFu << (32 - net.prefix);
     char path[700];
     hosts_state_path(path, sizeof path, u->cfg->app_dir, u->subnet);
     FILE *f = fopen(path, "w");
     if (!f) return;
-    for (int i = 0; i < n; i++) fprintf(f, "%s\n", ips[i]);
+    int kept = 0;
+    for (int i = 0; i < n; i++) {
+        target t;
+        if (target_parse(ips[i], &t) || t.kind != TGT_IP || (t.ip & mask) != (net.ip & mask)) continue;
+        fprintf(f, "%s\n", ips[i]);
+        kept++;
+    }
     fclose(f);
+    n = kept;
     char note[96];
     snprintf(note, sizeof note, "%d host%s up - saved for single-target presets", n, n == 1 ? "" : "s");
     out_line(u, note);
@@ -286,7 +299,7 @@ void uip_tick(ui_presets *u) {
             u->exit_code = runner_finish(u->r, &secs);
             u->r = NULL;
             fclose(u->log); u->log = NULL;
-            if (u->p[u->cur].save_hosts && !u->cancelled && u->subnet[0]) save_hosts(u);
+            if (u->p[u->cur].save_hosts && !u->cancelled && u->exit_code == 0 && u->subnet[0]) save_hosts(u);
             u->screen = UI_DONE;
         }
     }

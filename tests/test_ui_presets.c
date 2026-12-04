@@ -185,3 +185,40 @@ TEST(timesrc_context_iso) {
     T_EQ_STR(c.ssid, "Lab");
     T_EQ_STR(c.time_source, "system");
 }
+
+static char *state_file(void) {
+    char p[512]; snprintf(p, sizeof p, "%s/state/hosts-192.168.1.0_24.txt", dir);
+    return read_file(p, NULL);
+}
+
+static void run_to_done(ui_presets *u) {
+    uip_button(u, FK_BTN_A); uip_button(u, FK_BTN_A);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+}
+
+TEST(ui_findhosts_failed_run_does_not_reuse_stale_results) {
+    ui_presets *u = setup("[preset fh]\nname = Find\ntarget = current-subnet\nsave_hosts = yes\ncmd = exit 127\n");
+    put("state/last-findhosts.gnmap", "Host: 10.50.0.7 ()\tStatus: Up\n");   /* from another network */
+    netinfo ni = {"en0", 0xC0A80117, 24, "192.168.1.1", "Lab"};
+    uip_set_netinfo_for_test(u, &ni);
+    run_to_done(u);
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    char *st = state_file();
+    T_ASSERT(st == NULL || strstr(st, "10.50.0.7") == NULL);
+    free(st);
+    teardown(u);
+}
+
+TEST(ui_findhosts_keeps_only_in_subnet_ips) {
+    ui_presets *u = setup("[preset fh]\nname = Find\ntarget = current-subnet\nsave_hosts = yes\n"
+                          "cmd = printf 'Host: 192.168.1.5 ()\\tStatus: Up\\nHost: 10.9.9.9 ()\\tStatus: Up\\nHost: -oX ()\\tStatus: Up\\n' > {hosts_out}\n");
+    netinfo ni = {"en0", 0xC0A80117, 24, "192.168.1.1", "Lab"};
+    uip_set_netinfo_for_test(u, &ni);
+    run_to_done(u);
+    char *st = state_file();
+    T_ASSERT(st != NULL);
+    T_EQ_STR(st, "192.168.1.5\n");
+    free(st);
+    teardown(u);
+}

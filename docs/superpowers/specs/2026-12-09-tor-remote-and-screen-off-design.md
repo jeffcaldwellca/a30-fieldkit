@@ -230,13 +230,17 @@ truly serverless option that works everywhere doesn't exist. Considered:
     the address can reach dropbear (which is still key-only).
   - `README.txt`: what these are (like `ssh/README.txt`).
 - At start, in the private runtime folder (`/run/fieldkit/tor/`, 0700):
-  - `data/`: Tor's `DataDirectory` (tmpfs, so the consensus is re-fetched after
-    each boot; accepted).
   - `hs/`: the `HiddenServiceDir`, with keys copied in from `tor/onion/` (0600) and
     `authorized_clients/` copied in.
   - `torrc`: generated each start.
   - pid file.
   - After Tor first creates keys, copy them back to `tor/onion/` on the SD card.
+- Tor's `DataDirectory` and its log go in a private folder under `/tmp`
+  (`/tmp/fieldkit-tor/`, 0700, created and checked like the runtime folder).
+  *Found on the device (2026-12-09):* `/run` is a 512 KB tmpfs on the A30, and
+  Tor's data reaches about 8 MB, so it can't live there. `/tmp` is a 249 MB RAM
+  tmpfs, also cleared at boot, so the consensus is re-fetched after each boot
+  (accepted). Smoke test: bootstrapped in about 21 s, 23 MB resident.
 - **Single-onion mode (decided by the user, to cut lag):** the service runs with
   `HiddenServiceSingleHopMode 1` and `HiddenServiceNonAnonymousMode 1`. This
   roughly halves the A30's side of each connection, and the laptop stays
@@ -249,7 +253,7 @@ truly serverless option that works everywhere doesn't exist. Considered:
   - `HiddenServiceSingleHopMode 1`, `HiddenServiceNonAnonymousMode 1`;
   - `HiddenServiceDir` pointing at the staged copy;
   - `HiddenServicePort <ssh_port> 127.0.0.1:<ssh_port>`;
-  - log to a file in the runtime folder so the app can read bootstrap progress and
+  - log to a file in `/tmp/fieldkit-tor/` so the app can read bootstrap progress and
     errors;
   - `RunAsDaemon` plus `PidFile`, or the app's own detach, matching how dropbear is
     run.

@@ -47,7 +47,8 @@ a forgotten server doesn't stay open:
 
 ## SSH while you play
 
-From spruceOS's source (checked 2026-12-08; not yet confirmed on a device):
+SSH staying up while a game runs is tested on an A30. The details below come
+from spruceOS's source (checked 2026-12-08):
 
 - **Sleep** (a short press of the power button) suspends the whole A30, so SSH
   can't be reached until it wakes. By default spruceOS then turns the A30 off

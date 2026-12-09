@@ -1,14 +1,16 @@
 # Testing on a real A30
 
-Field Kit has been checked with the desktop build on macOS and Linux (unit
-tests, run in CI on every push). It has also run in ARMv7 Linux containers:
-Alpine, and Debian/glibc with the SD card layout mounted at `/mnt/SDCARD`.
+Field Kit is tested on a Miyoo A30 running spruceOS: everything on this list
+works, in both 0.1.0 and the current version. It's also tested with the desktop
+build on macOS and Linux (unit tests, run in CI on every push), and in ARMv7
+Linux containers: Alpine, and Debian/glibc with the SD card layout mounted at
+`/mnt/SDCARD`.
 
-It hasn't yet been checked on a physical A30. If you have one, working through
-this list and
-[opening a hardware report](../../../issues/new?template=hardware_report.yml) is
-the most useful contribution right now. Include your spruceOS version, and
-`App/FieldKit/probe.log` if buttons or rotation are wrong.
+Use this list to check a new release or a change on your own A30. If something
+fails, or you've run it on a different spruceOS version,
+[open a hardware report](../../../issues/new?template=hardware_report.yml).
+Include your spruceOS version, and `App/FieldKit/probe.log` if buttons or
+rotation are wrong.
 
 ## Checklist
 

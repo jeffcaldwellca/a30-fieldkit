@@ -1,8 +1,9 @@
 # Contributing
 
-Thanks for helping. The most useful thing right now is **testing on a real
-Miyoo A30**: work through the [on-device checklist](docs/TESTING-ON-DEVICE.md)
-and open an issue with the results, including your spruceOS version and
+Thanks for helping. Field Kit is tested on a Miyoo A30 running spruceOS, so the
+most useful reports come from **your own A30**, especially on other spruceOS
+versions. Work through the [on-device checklist](docs/TESTING-ON-DEVICE.md) and
+open an issue with what you find, including your spruceOS version and
 `App/FieldKit/probe.log` if buttons or rotation are wrong.
 
 ## Changes

@@ -28,8 +28,8 @@ All notable changes are listed here. The format follows
 
 ## [0.1.0] - 2026-12-04
 
-First public release. Tested with the desktop build (macOS and Linux) and in
-ARMv7 Linux containers; not yet verified on a physical Miyoo A30.
+First public release. Tested on a Miyoo A30 running spruceOS, with the desktop
+build (macOS and Linux) and in ARMv7 Linux containers.
 
 ### Added
 - Terminal mode: a full shell on libvterm with colours, scrollback and the

@@ -34,10 +34,9 @@ Field Kit doesn't do over-the-air Wi-Fi attacks, and the A30 has no hardware for
 them: 2.4 GHz Wi-Fi only, and no Bluetooth, NFC, RFID, IR or sub-GHz radio.
 
 > [!NOTE]
-> **Early release (v0.1.0).** Field Kit has been tested with the desktop build on
-> macOS and Linux and in ARMv7 Linux containers, but not yet on a physical A30.
-> If you have one, [testing it on the device](docs/TESTING-ON-DEVICE.md) is the
-> most useful help right now.
+> **Early release.** Field Kit is tested on a Miyoo A30 running spruceOS, as well
+> as in the desktop build and ARMv7 Linux containers. It's young, so bug reports
+> from your own setup are very welcome.
 
 ## Responsible use
 
@@ -94,8 +93,8 @@ still responsible for how you use it.
 
 ## Contributing
 
-Bug reports and test results from real hardware are the most useful
-contributions right now. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+Bug reports from your own A30, especially on other spruceOS versions, are the
+most useful contributions right now. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
 report them and how to send changes. New presets are welcome if they stay within
 the project's scope: checks against networks and hosts the user is authorised to
 test.

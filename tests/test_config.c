@@ -163,3 +163,16 @@ TEST(config_stop_after_idle) {
     T_ASSERT(config_load(&c, p, err, sizeof err) != 0);
     unlink(p);
 }
+
+TEST(config_screen_off_after) {
+    char p[64]; fk_config c; char err[128] = "";
+    config_defaults(&c, 1);
+    T_EQ_INT(c.screen_off_after, 0);
+    write_tmp(p, "[display]\nscreen_off_after = 5\n");
+    T_EQ_INT(config_load(&c, p, err, sizeof err), 0);
+    unlink(p);
+    T_EQ_INT(c.screen_off_after, 5);
+    write_tmp(p, "[display]\nscreen_off_after = -1\n");
+    T_ASSERT(config_load(&c, p, err, sizeof err) != 0);
+    unlink(p);
+}

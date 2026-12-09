@@ -23,6 +23,7 @@ typedef struct fk_config {
     int ssh_port;
     int ssh_keep_running;
     int ssh_stop_after_idle;   /* minutes with nobody connected; 0 = never */
+    int screen_off_after;      /* minutes idle before the screen goes dark; 0 = never */
     char ntp_server[128];
     char shell[256];
     char quick[FK_MAX_QUICK][128];

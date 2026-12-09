@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+Tested on a Miyoo A30 running spruceOS.
+
 ### Added
 - Presets: **SSH after exit** switches whether the SSH server keeps running after
   you leave Field Kit (for example, to play a game), without editing
@@ -18,6 +22,8 @@ All notable changes are listed here. The format follows
   nobody connected.
 - `fieldkit --status`, the SSH item in Presets and the status bar show how many
   SSH clients are connected.
+- `fieldkit --run` prints command output without terminal control characters,
+  so a hostile banner or HTTP header can't act on the SSH client's terminal.
 - Docs: what spruceOS's sleep and in-game settings do to SSH while you play.
 - Docs: a shorter README, with guides in `docs/` (usage, SSH, bundled software,
   building, on-device testing) and a settings reference.
@@ -68,5 +74,6 @@ build (macOS and Linux) and in ARMv7 Linux containers.
   overflow, negative C1 width, REP loop, UTF-8 off-by-one), each covered by a
   hostile-input test under ASan and ARMv7 UBSan.
 
-[Unreleased]: ../../compare/v0.1.0...HEAD
+[Unreleased]: ../../compare/v0.2.0...HEAD
+[0.2.0]: ../../compare/v0.1.0...v0.2.0
 [0.1.0]: ../../releases/tag/v0.1.0

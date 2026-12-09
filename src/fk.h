@@ -2,7 +2,7 @@
 #define FK_FK_H
 #include <stdint.h>
 
-#define FK_VERSION "0.1.0"
+#define FK_VERSION "0.2.0"
 #define FK_W 640
 #define FK_H 480
 #define FK_CELL_W 8

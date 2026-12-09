@@ -1,0 +1,4 @@
+#!/bin/sh
+# fieldkit from a shell (the app binary lives one folder up): presets, SSH, status.
+# "fieldkit --help" lists the commands.
+exec "${0%/*}/../fieldkit" "$@"

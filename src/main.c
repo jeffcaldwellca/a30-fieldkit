@@ -1,3 +1,4 @@
+#include "cli.h"
 #include "config.h"
 #include "gfx.h"
 #include "keyboard.h"
@@ -352,9 +353,16 @@ static void install_quit_handlers(void) {
     sigaction(SIGHUP, &sa, NULL);
 }
 
-static void usage(void) {
-    fprintf(stderr, "usage: fieldkit [--app-dir DIR] [--probe] [--log-shell] [--ssh-start] [--ssh-stop] [--version]\n"
-                    "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT] [--presets] [--press a,b,...]\n");
+static void usage(FILE *f) {
+    fprintf(f, "usage: fieldkit [--app-dir DIR]              the app (screen and buttons)\n"
+               "       fieldkit --list                        the presets\n"
+               "       fieldkit --run ID [--target VALUE] [--yes]\n"
+               "                                              run a preset; asks first unless --yes\n"
+               "       fieldkit --save-found                  last Find hosts results -> targets/found-<subnet>.txt\n"
+               "       fieldkit --status                      SSH: on or off, who is connected\n"
+               "       fieldkit --ssh-start | --ssh-stop\n"
+               "       fieldkit --probe | --version | --help\n"
+               "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT] [--presets] [--press a,b,...]\n");
 }
 
 int main(int argc, char **argv) {
@@ -373,7 +381,8 @@ int main(int argc, char **argv) {
     umask(022);
     config_defaults(&a->cfg, is_device);
     exe_dir(a->cfg.app_dir, sizeof a->cfg.app_dir);
-    int probe = 0, logshell = 0, ssh_cmd = 0, after = 1500, watch = 0;
+    int probe = 0, logshell = 0, ssh_cmd = 0, after = 1500, list = 0, status = 0, save_found = 0, watch = 0, yes = 0;
+    const char *run_id = NULL, *run_target = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--app-dir") && i + 1 < argc) snprintf(a->cfg.app_dir, sizeof a->cfg.app_dir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--probe")) probe = 1;
@@ -381,20 +390,34 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ssh-start")) ssh_cmd = 1;
         else if (!strcmp(argv[i], "--ssh-stop")) ssh_cmd = 2;
         else if (!strcmp(argv[i], "--ssh-watch")) watch = 1;
+        else if (!strcmp(argv[i], "--list")) list = 1;
+        else if (!strcmp(argv[i], "--run") && i + 1 < argc) run_id = argv[++i];
+        else if (!strcmp(argv[i], "--target") && i + 1 < argc) run_target = argv[++i];
+        else if (!strcmp(argv[i], "--yes")) yes = 1;
+        else if (!strcmp(argv[i], "--save-found")) save_found = 1;
+        else if (!strcmp(argv[i], "--status")) status = 1;
+        else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(stdout); return 0; }
         else if (!strcmp(argv[i], "--version")) { printf("fieldkit %s\n", FK_VERSION); return 0; }
         else if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) snprintf(a->screenshot, sizeof a->screenshot, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--after") && i + 1 < argc) after = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--type") && i + 1 < argc) snprintf(a->demo_type, sizeof a->demo_type, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--press") && i + 1 < argc) snprintf(a->press, sizeof a->press, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--presets")) a->mode = MODE_PRESETS;
-        else { usage(); return 2; }
+        else { usage(stderr); return 2; }
     }
     char path[700], err[256] = "";
     snprintf(path, sizeof path, "%s/fieldkit.conf", a->cfg.app_dir);
     if (config_load(&a->cfg, path, err, sizeof err)) fprintf(stderr, "fieldkit: %s (using defaults)\n", err);
     if (probe) return plat_probe(&a->cfg);
     if (logshell) { fk_setup_env(&a->cfg); return logshell_main(&a->cfg); }
+    if ((run_target || yes) && !run_id) { fprintf(stderr, "fieldkit: --target and --yes go with --run ID\n"); return 2; }
     if (watch) return sshd_watch_main(&a->cfg);
+    if (list) return cli_list(&a->cfg);
+    if (status) return cli_status(&a->cfg);
+    if (run_id || save_found) {
+        fk_setup_env(&a->cfg);
+        return run_id ? cli_run(&a->cfg, run_id, run_target, yes) : cli_save_found(&a->cfg);
+    }
     if (ssh_cmd == 2) { sshd_stop(); return 0; }
     if (ssh_cmd == 1) {
         fk_setup_env(&a->cfg);

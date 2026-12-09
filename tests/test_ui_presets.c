@@ -581,3 +581,80 @@ TEST(ui_ssh_after_exit_save_failure_still_applies_now) {
     T_CONTAINS(uip_message(u), "fieldkit.conf");
     teardown(u);
 }
+
+/* ---- headless use (fieldkit --run) ---- */
+
+static char hook_out[4096];
+static void hook(void *user, const char *line) {
+    (void)user;
+    strncat(hook_out, line, sizeof hook_out - strlen(hook_out) - 2);
+    strcat(hook_out, "\n");
+}
+
+TEST(ui_headless_run_sends_output_to_hook) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo headless_$((1+1))\n");
+    hook_out[0] = 0;
+    uip_set_output(u, hook, NULL);
+    uip_choose(u, 0);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    uip_run(u);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    T_EQ_INT(uip_exit_code(u), 0);
+    T_CONTAINS(hook_out, "headless_2\n");
+    char *log = read_file(uip_last_log(u), NULL);
+    T_CONTAINS(log, "preset: hello\n");
+    free(log);
+    teardown(u);
+}
+
+TEST(ui_headless_pick_only_offered_values) {
+    ui_presets *u = setup("[preset ports]\nname = Ports\ntarget = target-list\ncmd = echo {targets_file}\n");
+    put("targets/lab.txt", "10.0.0.1\n");
+    uip_choose(u, 0);
+    T_EQ_INT(uip_screen(u), UI_PICK_LIST);
+    T_EQ_STR(uip_pick_value(u, 0), "lab.txt");
+    T_EQ_INT(uip_pick_by_value(u, "../../etc/passwd"), -1);
+    T_EQ_INT(uip_pick_by_value(u, "lab"), -1);
+    T_EQ_INT(uip_screen(u), UI_PICK_LIST);
+    T_EQ_INT(uip_pick_by_value(u, "lab.txt"), 0);
+    T_EQ_INT(uip_screen(u), UI_CONFIRM);
+    T_CONTAINS(uip_confirm_value(u, "FK_TARGETS_FILE"), "/targets/lab.txt");
+    teardown(u);
+}
+
+TEST(ui_headless_cancel) {
+    ui_presets *u = setup("[preset slow]\nname = Slow\ntarget = none\ncmd = sleep 5\n");
+    uip_choose(u, 0);
+    uip_run(u);
+    T_EQ_INT(uip_screen(u), UI_RUNNING);
+    uip_cancel(u);
+    long end = now_ms() + 3000;
+    while (uip_screen(u) == UI_RUNNING && now_ms() < end) { uip_tick(u); usleep(5000); }
+    T_EQ_INT(uip_screen(u), UI_DONE);
+    T_EQ_INT(uip_cancelled(u), 1);
+    teardown(u);
+}
+
+TEST(ui_save_found_uses_current_network) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    netinfo ni = {0};
+    snprintf(ni.iface, sizeof ni.iface, "wlan0");
+    uip_set_netinfo_for_test(u, &ni);
+    T_ASSERT(uip_save_found(u) != 0);   /* not connected: nothing to save */
+    snprintf(ni.iface, sizeof ni.iface, "wlan0");
+    ni.ip = (192u << 24) | (168u << 16) | (1u << 8) | 23; ni.prefix = 24;
+    uip_set_netinfo_for_test(u, &ni);
+    char hp[600];
+    hosts_state_path(hp, sizeof hp, dir, "192.168.1.0/24");
+    char rel[600]; snprintf(rel, sizeof rel, "%s", hp + strlen(dir) + 1);
+    put(rel, "192.168.1.5\n192.168.1.9\n");
+    T_EQ_INT(uip_save_found(u), 0);
+    T_CONTAINS(uip_message(u), "Saved 2 hosts to targets/found-192.168.1.0_24.txt");
+    char p[600]; snprintf(p, sizeof p, "%s/targets/found-192.168.1.0_24.txt", dir);
+    char *t = read_file(p, NULL);
+    T_CONTAINS(t, "192.168.1.9\n");
+    free(t);
+    teardown(u);
+}

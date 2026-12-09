@@ -56,6 +56,8 @@ struct ui_presets {
     /* log viewer */
     char **vlines; int nvlines, vtop, vleft;
     char vtitle[128];
+    /* headless use (fieldkit --run): every output line also goes here */
+    runner_line_fn out_fn; void *out_user;
 };
 
 static void view_free(ui_presets *u);
@@ -344,6 +346,7 @@ static void out_line(void *user, const char *line) {
     int idx = (u->out_head + u->out_n) % OUT_MAX;
     if (u->out_n == OUT_MAX) u->out_head = (u->out_head + 1) % OUT_MAX; else u->out_n++;
     expand_tabs(line, u->out[idx], OUT_W);
+    if (u->out_fn) u->out_fn(u->out_user, line);
 }
 
 static void run(ui_presets *u) {
@@ -407,7 +410,8 @@ static void save_hosts(ui_presets *u) {
     snprintf(note, sizeof note, "%d host%s up - saved for single-target presets", n, n == 1 ? "" : "s");
     out_line(u, note);
     u->found_count = n;
-    if (n) out_line(u, "Press Y to save them as a target list for the port and service scans.");
+    if (n) out_line(u, u->out_fn ? "Save them as a target list for the port and service scans with: fieldkit --save-found"
+                                 : "Press Y to save them as a target list for the port and service scans.");
 }
 
 int uip_tick(ui_presets *u) {
@@ -557,11 +561,13 @@ static void open_log(ui_presets *u, const char *path) {
     u->screen = UI_LOG_VIEW;
 }
 
-static void save_found_list(ui_presets *u) {
+static int save_found_list(ui_presets *u) {
     char src[700], dst[800], name[96];
     hosts_state_path(src, sizeof src, u->cfg->app_dir, u->subnet);
     char *ips = read_file(src, NULL);
-    if (!ips || !*ips) { free(ips); message(u, UI_DONE, "No hosts to save."); return; }
+    if (!ips || !*ips) { free(ips); message(u, UI_DONE, "No hosts to save."); return -1; }
+    int count = 0;
+    for (const char *q = ips; *q; q++) if (*q == '\n') count++;
     snprintf(name, sizeof name, "found-%s.txt", u->subnet);
     for (char *q = name; *q; q++) if (*q == '/') *q = '_';
     char tdir[700];
@@ -579,14 +585,15 @@ static void save_found_list(ui_presets *u) {
         if (fd >= 0) f = fdopen(fd, "w");
         else if (errno != EEXIST) break;
     }
-    if (!f) { free(ips); message(u, UI_DONE, "Couldn't write the target list."); return; }
+    if (!f) { free(ips); message(u, UI_DONE, "Couldn't write the target list."); return -1; }
     fprintf(f, "# Hosts found by \"Find hosts\" on %s. Edit freely.\n%s", u->subnet, ips);
     fclose(f);
     free(ips);
     char m[300];
     snprintf(m, sizeof m, "Saved %d host%s to targets/%s. Pick it in \"Common open ports\" or \"Service versions\".",
-             u->found_count, u->found_count == 1 ? "" : "s", name);
+             count, count == 1 ? "" : "s", name);
     message(u, UI_LIST, m);
+    return 0;
 }
 
 /* X on a results screen. A subnet check only re-runs on the same network: after a
@@ -604,6 +611,36 @@ static void rerun(ui_presets *u) {
         }
     }
     run(u);
+}
+
+/* ---- headless use (fieldkit --run) ---- */
+
+void uip_set_output(ui_presets *u, runner_line_fn fn, void *user) { u->out_fn = fn; u->out_user = user; }
+void uip_choose(ui_presets *u, int i) { if (i >= 0 && i < u->np) choose_preset(u, i); }
+const char *uip_pick_value(ui_presets *u, int i) { return i >= 0 && i < u->npick ? u->pick_val[i] : NULL; }
+
+int uip_pick_by_value(ui_presets *u, const char *value) {
+    if (u->screen != UI_PICK_LIST && u->screen != UI_PICK_TARGET) return -1;
+    for (int i = 0; i < u->npick; i++)
+        if (!strcmp(u->pick_val[i], value)) { u->pick_sel = i; picked(u); return 0; }
+    return -1;
+}
+
+void uip_run(ui_presets *u) { if (u->screen == UI_CONFIRM) run(u); }
+void uip_cancel(ui_presets *u) { if (u->r && u->screen == UI_RUNNING) { u->cancelled = 1; runner_cancel(u->r); } }
+int uip_exit_code(ui_presets *u) { return u->exit_code; }
+int uip_cancelled(ui_presets *u) { return u->cancelled; }
+const char *uip_targets_desc(ui_presets *u) { return u->targets_desc; }
+
+int uip_save_found(ui_presets *u) {
+    char err[200];
+    refresh_net(u, 1);
+    if (scope_current_subnet(u->ni.ip, u->ni.prefix, u->subnet, sizeof u->subnet, err, sizeof err)) {
+        u->subnet[0] = 0;
+        message(u, UI_LIST, err);
+        return -1;
+    }
+    return save_found_list(u);
 }
 
 /* ---- buttons ---- */
@@ -705,7 +742,7 @@ void uip_button(ui_presets *u, fk_button b) {
         int maxs = u->out_n > OUT_VISIBLE ? u->out_n - OUT_VISIBLE : 0;
         if (b == FK_BTN_B && u->screen == UI_RUNNING) { u->cancelled = 1; runner_cancel(u->r); }
         else if ((b == FK_BTN_B || b == FK_BTN_A) && u->screen == UI_DONE) u->screen = UI_LIST;
-        else if (b == FK_BTN_Y && u->screen == UI_DONE && u->found_count > 0) { save_found_list(u); break; }
+        else if (b == FK_BTN_Y && u->screen == UI_DONE && u->found_count > 0) { (void)save_found_list(u); break; }
         else if (b == FK_BTN_X && u->screen == UI_DONE && u->cmd[0]) { rerun(u); break; }
         else if (b == FK_BTN_UP) u->out_scroll++;
         else if (b == FK_BTN_DOWN) u->out_scroll--;
@@ -1005,6 +1042,7 @@ static void draw_help(ui_presets *u, fk_canvas *c, int y0) {
         "TERMINAL COMMANDS",
         "  alpine  Alpine Linux with apk",
         "  python3 git tcpdump socat nmap curl tmux rsync ssh   (--help on each)",
+        "  fieldkit --list / --run ID / --status   presets and SSH from a shell",
         "FILES (App/FieldKit/)",
         "  targets/*.txt  one IP, range or hostname per line",
         "  logs/  preset logs    logs/sessions/  shell transcripts",

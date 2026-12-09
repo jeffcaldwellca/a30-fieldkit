@@ -40,6 +40,20 @@ typedef enum { UIP_IDLE, UIP_RUNNING, UIP_DONE_OK, UIP_DONE_FAIL } uip_state;
 uip_state uip_status(ui_presets *u);
 void uip_seen(ui_presets *u);
 void uip_show_message(ui_presets *u, const char *text);
+/* Headless use (fieldkit --run): the same steps the buttons take, by value. */
+void uip_set_output(ui_presets *u, runner_line_fn fn, void *user);   /* also receives every output line */
+void uip_choose(ui_presets *u, int preset);   /* -> UI_PICK_LIST, UI_PICK_TARGET, UI_CONFIRM or UI_MESSAGE */
+const char *uip_pick_value(ui_presets *u, int i);
+/* On a pick screen: choose the entry with this value (as the A button would); -1 if not offered. */
+int uip_pick_by_value(ui_presets *u, const char *value);
+void uip_run(ui_presets *u);                  /* on UI_CONFIRM: start the command */
+void uip_cancel(ui_presets *u);               /* while running: as B */
+int uip_exit_code(ui_presets *u);
+int uip_cancelled(ui_presets *u);
+const char *uip_targets_desc(ui_presets *u);
+/* Saves the last "Find hosts" results for the network we're on now as targets/found-<subnet>.txt
+ * (as Y on the results). 0 on success; uip_message() says what happened either way. */
+int uip_save_found(ui_presets *u);
 void uip_set_netinfo_for_test(ui_presets *u, const netinfo *ni);
 const netinfo *uip_netinfo(ui_presets *u);
 #endif

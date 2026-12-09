@@ -5,6 +5,7 @@
 The terminal has about 80 busybox commands, plus:
 - network tools: `nmap`, `curl`, `tcpdump`, `socat`;
 - remote access: `ssh` (dropbear's client), `scp`, `rsync`;
+- editors: `vi` (busybox) and `nano`;
 - `tmux`;
 - `python3` (3.12 with its standard library) and `git`;
 - `mke2fs`.

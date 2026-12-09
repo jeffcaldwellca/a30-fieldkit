@@ -1041,7 +1041,7 @@ static void draw_help(ui_presets *u, fk_canvas *c, int y0) {
         "  Menu switch Terminal/Presets   hold Menu exit",
         "TERMINAL COMMANDS",
         "  alpine  Alpine Linux with apk",
-        "  python3 git tcpdump socat nmap curl tmux rsync ssh   (--help on each)",
+        "  python3 git nano tcpdump socat nmap curl tmux rsync ssh   (--help on each)",
         "  fieldkit --list / --run ID / --status   presets and SSH from a shell",
         "FILES (App/FieldKit/)",
         "  targets/*.txt  one IP, range or hostname per line",

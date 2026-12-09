@@ -1,5 +1,5 @@
 #!/bin/sh
-# Functional checks for python3, git, tcpdump, socat, ssh and the Alpine
+# Functional checks for python3, git, tcpdump, socat, nano, ssh and the Alpine
 # environment. Runs in a privileged glibc ARMv7 container (no musl on the system,
 # like the A30) with the app folder at /mnt/SDCARD/App/FieldKit and network access.
 set -u
@@ -41,6 +41,13 @@ open("/tmp/one.pcap", "wb").write(hdr + struct.pack("<IIII", 0, 0, len(pkt), len
 '
 check "tcpdump decodes a capture" sh -c 'tcpdump -n -r /tmp/one.pcap 2>&1 | grep -q "10.0.0.1 > 10.0.0.2: ICMP echo request"'
 check "socat relays" sh -c 'echo socat-ok | socat - SYSTEM:cat | grep -q socat-ok'
+check "nano runs" nano --version
+# A real edit through a terminal, pointed at the bundled terminfo (as on the A30):
+# type a line, Ctrl-X, "y" to save, Enter to keep the name.
+check "nano edits and saves a file" sh -c "rm -f /tmp/n.txt; \
+    (sleep 2; printf 'nano-ok'; sleep 1; printf '\\030'; sleep 1; printf 'y'; sleep 1; printf '\\r'; sleep 2) | \
+    TERM=xterm-256color TERMINFO=$FK/share/terminfo script -qec 'nano /tmp/n.txt' /dev/null >/dev/null 2>&1; \
+    grep -qx nano-ok /tmp/n.txt"
 check "mke2fs formats" sh -c 'dd if=/dev/zero of=/tmp/fs.img bs=1M count=8 2>/dev/null && mke2fs -q -F -t ext4 /tmp/fs.img'
 
 # ssh (dbclient) against a local dropbear.

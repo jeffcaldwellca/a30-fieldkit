@@ -17,8 +17,8 @@ security work.
 Field Kit is one app with two modes:
 
 - **Terminal:**
-  - a full shell (colours, `vi`, `less`, `top`, `tmux`, `python3`, `git`) with an
-    on-screen keyboard driven by the A30's buttons;
+  - a full shell (colours, `vi`, `nano`, `less`, `top`, `tmux`, `python3`,
+    `git`) with an on-screen keyboard driven by the A30's buttons;
   - key-only SSH from a laptop or phone, which can keep running while you play a
     game;
   - a full Alpine Linux, with `apk`, one command away.

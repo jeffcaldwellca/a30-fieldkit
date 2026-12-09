@@ -37,7 +37,7 @@ done
 echo "== bundled tools"
 export FK_BUNDLED_LIST=/tmp/fkb/bundled
 echo /bin/busybox.static > "$FK_BUNDLED_LIST"
-for t in nmap dropbear dropbearkey dbclient scp curl tmux rsync /usr/lib/ssh/sftp-server \
+for t in nmap dropbear dropbearkey dbclient scp curl tmux nano rsync /usr/lib/ssh/sftp-server \
          tcpdump socat mke2fs; do
     sh device/bundle-tool.sh "$t" "$OUT"
 done

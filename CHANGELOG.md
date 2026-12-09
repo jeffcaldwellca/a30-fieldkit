@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `nano`, as an easier editor than `vi`. It uses the bundled terminfo, so it
+  works in the on-device terminal and over SSH.
+
 ## [0.2.0] - 2026-12-08
 
 Tested on a Miyoo A30 running spruceOS.

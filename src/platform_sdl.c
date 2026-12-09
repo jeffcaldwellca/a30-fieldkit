@@ -9,6 +9,7 @@ static SDL_Window *win;
 static SDL_Renderer *ren;
 static SDL_Texture *tex;
 static int passthrough;
+static int dark;
 
 int plat_init(const fk_config *cfg) {
     (void)cfg;
@@ -112,9 +113,16 @@ void plat_present(const fk_canvas *c) {
         SDL_UnlockTexture(tex);
     }
     SDL_RenderClear(ren);
-    SDL_RenderCopy(ren, tex, NULL, NULL);
+    if (!dark) SDL_RenderCopy(ren, tex, NULL, NULL);
     SDL_RenderPresent(ren);
 }
+
+void plat_backlight(int on) {
+    dark = !on;
+    if (ren) { SDL_RenderClear(ren); if (!dark && tex) SDL_RenderCopy(ren, tex, NULL, NULL); SDL_RenderPresent(ren); }
+}
+
+int plat_backlight_lit(void) { return !dark; }
 
 void plat_shutdown(void) {
     if (tex) SDL_DestroyTexture(tex);

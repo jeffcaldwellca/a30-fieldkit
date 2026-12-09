@@ -12,6 +12,7 @@ typedef struct ui_presets ui_presets;
 
 ui_presets *uip_new(fk_config *cfg, preset *p, int n);
 void uip_free(ui_presets *u);
+int uip_take_screen_off(ui_presets *u);   /* 1 once after the Screen off item is chosen */
 void uip_button(ui_presets *u, fk_button b);
 /* Advances a running preset / clock sync; returns 1 if the screen needs redrawing. */
 int uip_tick(ui_presets *u);

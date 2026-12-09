@@ -16,7 +16,7 @@
 #define OUT_MAX 1500
 #define OUT_W 128
 #define PICK_MAX 256
-enum { SYS_SSH, SYS_SSH_KEEP, SYS_NTP, SYS_SETTIME, SYS_LOGS, SYS_HELP, SYS_COUNT };
+enum { SYS_SSH, SYS_SSH_KEEP, SYS_SCREEN_OFF, SYS_NTP, SYS_SETTIME, SYS_LOGS, SYS_HELP, SYS_COUNT };
 #define MAX_PRESETS 64
 #define VIEW_MAX_BYTES (4 * 1024 * 1024)
 
@@ -25,6 +25,7 @@ struct ui_presets {
     preset *p; int np;
     ui_screen screen;
     int sel, top;
+    int screen_off_req;
     netinfo ni; int ni_fixed; long ni_at;
     /* picker */
     char pick[PICK_MAX][256];
@@ -93,6 +94,12 @@ void uip_cancel_all(ui_presets *u) {
     if (u->log) { fclose(u->log); u->log = NULL; }
 }
 
+int uip_take_screen_off(ui_presets *u) {
+    int r = u->screen_off_req;
+    u->screen_off_req = 0;
+    return r;
+}
+
 void uip_free(ui_presets *u) {
     if (!u) return;
     uip_cancel_all(u);
@@ -143,6 +150,7 @@ const char *uip_list_label(ui_presets *u, int i) {
         else snprintf(label, sizeof label, "SSH: on (port %d, %d connected)", u->cfg->ssh_port, sshd_connections_cached());
         break;
     case SYS_SSH_KEEP: snprintf(label, sizeof label, "SSH after exit: %s", u->cfg->ssh_keep_running ? "stays on" : "stops"); break;
+    case SYS_SCREEN_OFF: snprintf(label, sizeof label, "Screen off"); break;
     case SYS_NTP: snprintf(label, sizeof label, "Sync clock (NTP)%s", timesrc_ntp_running() ? " - running" : ""); break;
     case SYS_SETTIME: snprintf(label, sizeof label, "Set clock"); break;
     case SYS_LOGS: snprintf(label, sizeof label, "View logs"); break;
@@ -665,6 +673,8 @@ static void system_item(ui_presets *u, int which) {
             snprintf(m, sizeof m, "Changed until you leave Field Kit, but not saved to fieldkit.conf. %s", err);
             message(u, UI_LIST, m);
         }
+    } else if (which == SYS_SCREEN_OFF) {
+        u->screen_off_req = 1;
     } else if (which == SYS_NTP) {
         if (timesrc_kind() == TS_SYSTEM) { message(u, UI_LIST, "The desktop build uses the system clock."); return; }
         if (timesrc_ntp_start(busybox, u->cfg->ntp_server, 15)) { message(u, UI_LIST, "A clock sync is already running."); return; }
@@ -885,6 +895,7 @@ static void draw_list(ui_presets *u, fk_canvas *c, int y0) {
         static const char *sys_desc[SYS_COUNT] = {
             "Key-only SSH on the device. Put your public key in FieldKit/ssh/authorized_keys.",
             NULL,   /* SYS_SSH_KEEP: built below */
+            "Turns the screen off. Field Kit, SSH and anything running keep going. Any button turns it back on.",
             "Set the clock from the network so log times are trustworthy.",
             "Set the clock by hand when there's no internet.",
             "Read preset logs and shell transcripts on the device.",
@@ -1039,6 +1050,7 @@ static void draw_help(ui_presets *u, fk_canvas *c, int y0) {
         "  Results: X run again   Y save found hosts as a target list",
         "EVERYWHERE",
         "  Menu switch Terminal/Presets   hold Menu exit",
+        "  Screen off (Presets)  any button wakes it; that press does nothing else",
         "TERMINAL COMMANDS",
         "  alpine  Alpine Linux with apk",
         "  python3 git nano tcpdump socat nmap curl tmux rsync ssh   (--help on each)",

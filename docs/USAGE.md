@@ -37,6 +37,7 @@ For SSH, see [SSH.md](SSH.md). For the bundled tools and `alpine`, see
 - **keys layer:** Esc, Tab, Home/End, PgUp/PgDn, ^C ^D ^Z ^L ^R ^A ^E ^U ^W,
   F1-F10 and the arrows.
 - **In Presets:** Up/Down move, A selects and B goes back.
+- **Screen off:** choose **Screen off** in Presets (or set `screen_off_after`). Field Kit, SSH and anything running keep going. Any button turns the screen back on, and that press does nothing else: it is not typed, and it does not switch modes or exit.
 
 ## Status bar
 
@@ -192,6 +193,7 @@ sensitive once you've used it on an engagement.
 | Section | Key | Default | What it does |
 |---|---|---|---|
 | `[display]` | `rotation` | `270` | rotation from the app's 640x480 canvas to the screen: 0, 90, 180 or 270 |
+| `[display]` | `screen_off_after` | `0` | turn the screen off after this many minutes without a button press (0 = never) |
 | `[network]` | `interface` | `wlan0` | the Wi-Fi interface |
 | `[logging]` | `sessions` | `yes` | save a transcript of every shell session |
 | `[ssh]` | `port` | `1337` | Field Kit's SSH port (spruceOS's own uses 22) |

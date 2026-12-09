@@ -309,6 +309,17 @@ static void select_item(ui_presets *u, const char *label) {
     uip_button(u, FK_BTN_A);
 }
 
+TEST(ui_screen_off_item) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    T_ASSERT(item_index(u, "Screen off") > 0);
+    T_EQ_INT(uip_take_screen_off(u), 0);
+    select_item(u, "Screen off");
+    T_EQ_INT(uip_take_screen_off(u), 1);
+    T_EQ_INT(uip_take_screen_off(u), 0);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    teardown(u);
+}
+
 TEST(ui_logs_listed_newest_first) {
     ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
     put("logs/20261201-090000-dns.log", "# FieldKit preset\nold\n");

@@ -1,3 +1,4 @@
+#include "backlight.h"
 #include "cli.h"
 #include "config.h"
 #include "gfx.h"
@@ -36,6 +37,7 @@ typedef struct {
     char sess_path[1024];
     long sess_start;
     kb_state kb;
+    screen_off so;
     int menu_down; long menu_t;
     int held; fk_button held_btn; long next_repeat;
     int quit;
@@ -292,6 +294,9 @@ static void handle_input(app *a, const fk_input *in) {
         }
         return;
     }
+    int r = so_input(&a->so, in->btn, in->pressed, plat_backlight_lit(), now);
+    if (r == SO_WAKE) { plat_backlight(1); a->held = 0; a->menu_down = 0; a->dirty = 1; return; }
+    if (r == SO_EAT) return;
     if (in->btn == FK_BTN_MENU) {
         if (in->pressed) { a->menu_down = 1; a->menu_t = now; }
         else if (a->menu_down) {
@@ -429,6 +434,7 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     install_quit_handlers();
     if (plat_init(&a->cfg)) return 1;
+    so_init(&a->so, now_ms());
     a->c = gfx_canvas_new(FK_W, FK_H);
     kb_init(&a->kb);
     fk_setup_env(&a->cfg);
@@ -467,8 +473,15 @@ int main(int argc, char **argv) {
         if (uip_tick(a->ui)) a->dirty = 1;
         long sec = now / 1000;
         if (sec != a->last_second) { a->last_second = sec; a->dirty = 1; }   /* clock, timers */
+        if (uip_take_screen_off(a->ui) || so_idle_due(&a->so, now, a->cfg.screen_off_after)) {
+            so_set_off(&a->so, 1, now);
+            plat_backlight(0);
+            a->held = 0;
+        }
+        if (a->so.off) a->dirty = 0;   /* nothing to draw while dark (still draw for a screenshot) */
         if (a->dirty || a->screenshot_at) { render(a); a->dirty = 0; }
         if (a->screenshot_at && now >= a->screenshot_at) {
+            if (a->so.off) gfx_fill(a->c, 0, 0, a->c->w, a->c->h, 0x000000);   /* the BMP shows what the screen shows */
             write_bmp(a->c, a->screenshot);
             break;
         }
@@ -483,6 +496,11 @@ int main(int argc, char **argv) {
             if (timers[i] && timers[i] - now < timeout) timeout = timers[i] - now < 0 ? 0 : (int)(timers[i] - now);
         if (a->held) { long d = a->next_repeat - now; timeout = d < 0 ? 0 : (d < timeout ? (int)d : timeout); }
         if (a->menu_down) timeout = 20;
+        if (!a->so.off && a->cfg.screen_off_after > 0) {
+            long d = a->so.last_ms + a->cfg.screen_off_after * 60000L - now;
+            if (d < 0) d = 0;
+            if (d < timeout) timeout = (int)d;
+        }
         fk_input in[16];
         int n = plat_poll(in, 16, timeout, fds, nfds);
         for (int i = 0; i < n; i++) handle_input(a, &in[i]);

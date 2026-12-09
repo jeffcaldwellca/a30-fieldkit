@@ -1,8 +1,9 @@
 # A30 Field Kit - Design
 
 Date: 2026-12-03
-Status: implemented in v0.1.0. This is the original design; the README is the
-up-to-date reference, and notes below mark where the build differs.
+Status: implemented in v0.1.0. This is the original design; the README and the
+guides in `docs/` are the up-to-date reference, and notes below mark where the
+build differs.
 
 ## Intent and why
 
@@ -215,7 +216,13 @@ header show a clear warning.
 - Key-only authentication: public keys from `FieldKit/ssh/authorized_keys`;
   password login disabled.
 - Off by default; toggled from Presets mode; stopped when the app exits unless
-  set to stay on in config.
+  set to stay on ("SSH after exit" in Presets, saved to `fieldkit.conf`).
+- Left running, it must not stay open forever: a detached `fieldkit --ssh-watch`
+  stops it after `[ssh] stop_after_idle` minutes with nobody connected (boot-time
+  clock, so time asleep counts), and `sshd_stop` ends the watcher.
+- Presets run from a shell (`fieldkit --run`) drive the same Presets code
+  without a screen, so scope checks, the targets offered and logs can't drift
+  from the on-screen version.
 - Login shell is the same shell the on-device terminal uses. Stretch goal:
   on-device terminal runs inside `tmux` so an SSH session can attach to the same
   session.

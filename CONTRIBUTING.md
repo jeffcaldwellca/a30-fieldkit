@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for helping. The most useful thing right now is **testing on a real
-Miyoo A30**: work through the [on-device checklist](README.md#on-device-checklist)
+Miyoo A30**: work through the [on-device checklist](docs/TESTING-ON-DEVICE.md)
 and open an issue with the results, including your spruceOS version and
 `App/FieldKit/probe.log` if buttons or rotation are wrong.
 
@@ -10,7 +10,7 @@ and open an issue with the results, including your spruceOS version and
 1. Open an issue first for anything larger than a small fix, so we can agree on
    the approach.
 2. Write a failing test in `tests/` first, then the fix. `make test` must pass
-   (macOS or Linux, with SDL2 installed; see the README's Build section).
+   (macOS or Linux, with SDL2 installed; see [docs/BUILDING.md](docs/BUILDING.md)).
 3. If you touch terminal parsing or `third_party/libvterm`, also run `make asan`
    and `make ubsan-arm`.
 4. If you touch `device/` or the bundled tools, run `make dist check-dist check-extra`.

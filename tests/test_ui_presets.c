@@ -547,3 +547,37 @@ TEST(ui_save_found_hosts_does_not_overwrite) {
     free(t);
     teardown(u);
 }
+
+TEST(ui_ssh_after_exit_toggles_and_saves) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    put("fieldkit.conf", "[ssh]\n# comment kept\nport = 1337\nkeep_running = no\n");
+    int i = item_index(u, "SSH after exit");
+    T_ASSERT(i >= 0);
+    T_CONTAINS(uip_list_label(u, i), "stops");
+    T_ASSERT(item_index(u, "SSH:") < i);   /* right under the SSH on/off item */
+    select_item(u, "SSH after exit");
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    T_EQ_INT(cfg.ssh_keep_running, 1);
+    T_CONTAINS(uip_list_label(u, i), "stays on");
+    char p[512]; snprintf(p, sizeof p, "%s/fieldkit.conf", dir);
+    char *t = read_file(p, NULL);
+    T_EQ_STR(t, "[ssh]\n# comment kept\nport = 1337\nkeep_running = yes\n");
+    free(t);
+    uip_button(u, FK_BTN_A);   /* still selected: switch back */
+    T_EQ_INT(cfg.ssh_keep_running, 0);
+    t = read_file(p, NULL);
+    T_CONTAINS(t, "keep_running = no\n");
+    free(t);
+    teardown(u);
+}
+
+TEST(ui_ssh_after_exit_save_failure_still_applies_now) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    char p[512]; snprintf(p, sizeof p, "%s/fieldkit.conf", dir);
+    mkdir(p, 0755);   /* can't be written */
+    select_item(u, "SSH after exit");
+    T_EQ_INT(cfg.ssh_keep_running, 1);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_CONTAINS(uip_message(u), "fieldkit.conf");
+    teardown(u);
+}

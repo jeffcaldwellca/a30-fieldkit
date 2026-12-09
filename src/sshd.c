@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* dropbear checks every directory from authorized_keys up to / (it must be owned by
@@ -165,9 +166,37 @@ int sshd_forced_command(const char *app_dir, char *out, size_t n) {
     return shell_quote_append(out, n, &len, app_dir);
 }
 
+#define WATCH_NEEDLE "fieldkit --ssh-watch"
+#define IDLE_STOP_FILE "ssh-idle-stopped"
+
+/* Starts "fieldkit --ssh-watch" fully detached (own session, no inherited
+ * descriptors), unless the idle stop is off or a watcher is already running.
+ * Only async-signal-safe calls between fork and exec: the app may have threads. */
+static void spawn_watch(const fk_config *cfg) {
+    if (cfg->ssh_stop_after_idle <= 0 || kill_cmdline_matching(WATCH_NEEDLE, 0) > 0) return;
+    char exe[700], dir[512];
+    snprintf(exe, sizeof exe, "%s/fieldkit", cfg->app_dir);
+    snprintf(dir, sizeof dir, "%s", cfg->app_dir);
+    char *argv[] = {exe, "--ssh-watch", "--app-dir", dir, NULL};
+    pid_t p = fork();
+    if (p < 0) return;
+    if (p == 0) {
+        setsid();
+        if (fork() != 0) _exit(0);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+        for (int fd = 3; fd < 1024; fd++) close(fd);
+        execv(exe, argv);
+        _exit(127);
+    }
+    waitpid(p, NULL, 0);
+}
+
 int sshd_start(const fk_config *cfg, char *err, size_t n) {
     if (!cfg->is_device) { snprintf(err, n, "SSH runs on the device only"); return -1; }
-    if (sshd_running()) return 0;
+    char note[300];
+    if (fk_state_path(IDLE_STOP_FILE, note, sizeof note) == 0) unlink(note);
+    if (sshd_running()) { spawn_watch(cfg); return 0; }
     char root[256], keys[300], pidf[320];
     if (sshd_pick_stage_root(root, sizeof root)) {
         snprintf(err, n, "No safe place for SSH keys (/run, /var/run or /dev must be root-owned and not group/world-writable)");
@@ -192,7 +221,7 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
                   "-c", forced, "-P", pidf, NULL};
     if (run_wait(db)) { snprintf(err, n, "dropbear failed to start on port %s", port); return -1; }
     for (int i = 0; i < 20; i++) {
-        if (sshd_running()) return 0;
+        if (sshd_running()) { spawn_watch(cfg); return 0; }
         usleep(100000);
     }
     snprintf(err, n, "dropbear did not start (port %s in use?)", port);
@@ -200,6 +229,7 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
 }
 
 void sshd_stop(void) {
+    kill_cmdline_matching(WATCH_NEEDLE, SIGTERM);
     char pf[300];
     if (pid_path(pf, sizeof pf)) return;
     pid_t p = read_pid();
@@ -219,5 +249,101 @@ int fk_state_path(const char *name, char *out, size_t n) {
     char root[256], err[200];
     if (sshd_pick_stage_root(root, sizeof root) || sshd_private_dir(root, err, sizeof err)) return -1;
     snprintf(out, n, "%s/%s", root, name);
+    return 0;
+}
+
+/* ---- who is connected, and stopping when nobody has been for a while ---- */
+
+int sshd_connections(char ips[][48], int max_ips, int *n_ips) {
+    if (n_ips) *n_ips = 0;
+    char pf[300];
+    pid_t listener = read_pid();
+    if (!listener || pid_path(pf, sizeof pf)) return 0;
+    /* Per-connection dropbear processes are forks of the listener (they carry our
+     * pid-file argument). Every session also runs our forced command, so count
+     * those too in case a dropbear build re-executes itself with other arguments. */
+    char needle[320];
+    snprintf(needle, sizeof needle, "-P %s", pf);
+    pid_t pids[256];
+    int found = procs_matching(needle, pids, 256), forks = 0;
+    for (int i = 0; i < found; i++) if (pids[i] != listener) forks++;
+    int shells = procs_matching("fieldkit --log-shell", pids, 256);
+    for (int i = 0; i < shells && ips && n_ips && *n_ips < max_ips; i++) {
+        char v[128];
+        if (procs_environ_value(pids[i], "SSH_CLIENT", v, sizeof v)) continue;
+        v[strcspn(v, " ")] = 0;
+        if (!v[0]) continue;
+        int dup = 0;
+        for (int k = 0; k < *n_ips; k++) if (!strcmp(ips[k], v)) dup = 1;
+        if (!dup) snprintf(ips[(*n_ips)++], 48, "%s", v);
+    }
+    return forks > shells ? forks : shells;
+}
+
+static long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int sshd_connections_cached(void) {
+    static long at = -10000;
+    static int n;
+    long now = mono_ms();
+    if (now - at >= 2000) { n = sshd_running() ? sshd_connections(NULL, 0, NULL) : 0; at = now; }
+    return n;
+}
+
+int sshd_idle_expired(long now, long *idle_since, int connections, int minutes) {
+    if (minutes <= 0) return 0;
+    if (connections > 0) { *idle_since = now; return 0; }
+    return now - *idle_since >= (long)minutes * 60;
+}
+
+/* Seconds that keep counting while the device sleeps (a long sleep counts as idle). */
+static long boot_seconds(void) {
+    struct timespec ts;
+#ifdef CLOCK_BOOTTIME
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0) return ts.tv_sec;
+#endif
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+int sshd_watch_main(const fk_config *cfg) {
+    if (cfg->ssh_stop_after_idle <= 0) return 0;
+    long since = boot_seconds();
+    while (sshd_running()) {
+        if (sshd_idle_expired(boot_seconds(), &since, sshd_connections(NULL, 0, NULL), cfg->ssh_stop_after_idle)) {
+            sshd_stop();
+            char note[300];
+            if (fk_state_path(IDLE_STOP_FILE, note, sizeof note) == 0) {
+                FILE *f = fopen(note, "w");
+                if (f) {
+                    time_t t = time(NULL);
+                    struct tm tm;
+                    char when[32];
+                    localtime_r(&t, &tm);
+                    strftime(when, sizeof when, "%H:%M", &tm);
+                    fprintf(f, "SSH turned itself off at %s after %d min with nobody connected.\n", when,
+                            cfg->ssh_stop_after_idle);
+                    fclose(f);
+                }
+            }
+            return 0;
+        }
+        sleep(5);   /* short enough to see most one-off "ssh a30 cmd" sessions */
+    }
+    return 0;
+}
+
+int sshd_idle_stop_note(char *out, size_t n) {
+    char note[300];
+    if (fk_state_path(IDLE_STOP_FILE, note, sizeof note)) return -1;
+    char *s = read_private_file(note);
+    if (!s) return -1;
+    s[strcspn(s, "\n")] = 0;
+    snprintf(out, n, "%s", s);
+    free(s);
     return 0;
 }

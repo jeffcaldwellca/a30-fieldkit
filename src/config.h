@@ -22,6 +22,7 @@ typedef struct fk_config {
     int sessions_log;
     int ssh_port;
     int ssh_keep_running;
+    int ssh_stop_after_idle;   /* minutes with nobody connected; 0 = never */
     char ntp_server[128];
     char shell[256];
     char quick[FK_MAX_QUICK][128];
@@ -34,6 +35,12 @@ typedef struct fk_config {
 void config_defaults(fk_config *c, int is_device);
 /* Missing file is not an error; unknown keys are ignored. */
 int config_load(fk_config *c, const char *path, char *err, size_t errlen);
+/* Sets one key in the file at path, leaving every other line (comments included)
+ * as it was: replaces "key = ..." in [section], or adds the key at the end of that
+ * section, or adds the section at the end. Creates the file if it is missing, and
+ * replaces it in one step (temporary file, then rename). */
+int config_set_value(const char *path, const char *section, const char *key, const char *value,
+                     char *err, size_t errlen);
 /* Appends in, single-quoted for sh, to out (which holds *len bytes). -1 if it won't fit. */
 int shell_quote_append(char *out, size_t n, size_t *len, const char *in);
 /* PATH with the bundled tools first, plus FK_HOME and tool data paths. */

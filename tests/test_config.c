@@ -2,6 +2,7 @@
 #include "../src/config.h"
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static int write_tmp(char *path, const char *text) {
     strcpy(path, "/tmp/fk_cfg_XXXXXX");
@@ -84,4 +85,81 @@ TEST(config_desktop_defaults_exist_here) {
     /* The desktop build's default shell must exist on the machine it runs on. */
     fk_config c; config_defaults(&c, 0);
     T_EQ_INT(access(c.shell, X_OK), 0);
+}
+
+static char *set_and_read(const char *before, const char *s, const char *k, const char *v, int *rc) {
+    char p[64], err[200] = "";
+    write_tmp(p, before);
+    *rc = config_set_value(p, s, k, v, err, sizeof err);
+    char *after = read_file(p, NULL);
+    unlink(p);
+    return after;
+}
+
+TEST(config_set_replaces_value_keeping_the_rest) {
+    int rc;
+    char *t = set_and_read("# top\n[ssh]\n# Keep SSH running.\nport = 1337\nkeep_running = no\n\n[time]\nntp_server = x\n",
+                           "ssh", "keep_running", "yes", &rc);
+    T_EQ_INT(rc, 0);
+    T_EQ_STR(t, "# top\n[ssh]\n# Keep SSH running.\nport = 1337\nkeep_running = yes\n\n[time]\nntp_server = x\n");
+    free(t);
+}
+
+TEST(config_set_only_touches_the_named_section) {
+    int rc;
+    char *t = set_and_read("[other]\nkeep_running = no\n[ssh]\n  keep_running=no\r\n# keep_running = no\n",
+                           "ssh", "keep_running", "yes", &rc);
+    T_EQ_INT(rc, 0);
+    T_EQ_STR(t, "[other]\nkeep_running = no\n[ssh]\nkeep_running = yes\r\n# keep_running = no\n");
+    free(t);
+}
+
+TEST(config_set_adds_missing_key_to_its_section) {
+    int rc;
+    char *t = set_and_read("[ssh]\nport = 1337\n\n[time]\nntp_server = x\n", "ssh", "keep_running", "yes", &rc);
+    T_EQ_INT(rc, 0);
+    T_EQ_STR(t, "[ssh]\nport = 1337\nkeep_running = yes\n\n[time]\nntp_server = x\n");
+    free(t);
+}
+
+TEST(config_set_adds_missing_section) {
+    int rc;
+    char *t = set_and_read("[time]\nntp_server = x", "ssh", "keep_running", "yes", &rc);
+    T_EQ_INT(rc, 0);
+    T_EQ_STR(t, "[time]\nntp_server = x\n\n[ssh]\nkeep_running = yes\n");
+    free(t);
+}
+
+TEST(config_set_creates_missing_file_and_round_trips) {
+    char d[64] = "/tmp/fk_cfgset_XXXXXX", p[128], err[200] = "";
+    T_ASSERT(mkdtemp(d) != NULL);
+    snprintf(p, sizeof p, "%s/fieldkit.conf", d);
+    T_EQ_INT(config_set_value(p, "ssh", "keep_running", "yes", err, sizeof err), 0);
+    fk_config c; config_defaults(&c, 1);
+    T_EQ_INT(config_load(&c, p, err, sizeof err), 0);
+    T_EQ_INT(c.ssh_keep_running, 1);
+    unlink(p); rmdir(d);
+}
+
+TEST(config_set_reports_failure) {
+    char d[64] = "/tmp/fk_cfgset_XXXXXX", p[128], err[200] = "";
+    T_ASSERT(mkdtemp(d) != NULL);
+    snprintf(p, sizeof p, "%s/fieldkit.conf", d);
+    mkdir(p, 0755);   /* a directory where the file should be */
+    T_ASSERT(config_set_value(p, "ssh", "keep_running", "yes", err, sizeof err) != 0);
+    T_ASSERT(err[0] != 0);
+    rmdir(p); rmdir(d);
+}
+
+TEST(config_stop_after_idle) {
+    char p[64]; fk_config c; char err[128] = "";
+    config_defaults(&c, 1);
+    T_EQ_INT(c.ssh_stop_after_idle, 120);
+    write_tmp(p, "[ssh]\nstop_after_idle = 0\n");
+    T_EQ_INT(config_load(&c, p, err, sizeof err), 0);
+    unlink(p);
+    T_EQ_INT(c.ssh_stop_after_idle, 0);
+    write_tmp(p, "[ssh]\nstop_after_idle = -5\n");
+    T_ASSERT(config_load(&c, p, err, sizeof err) != 0);
+    unlink(p);
 }

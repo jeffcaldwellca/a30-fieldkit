@@ -11,7 +11,7 @@ for w in "$B"/*; do
         busybox) args="--help" ;;
         sh|ash) args="-c true" ;;
         dropbear|dropbearkey|dbclient|ssh|sftp-server|scp|socat) args="-h" ;;
-        tmux|tcpdump) args="--version" ;;
+        tmux|tcpdump|tor) args="--version" ;;
         git) args="--version" ;;
         # git's server commands: "not a git repository" (exit 128) means they ran.
         git-*) args="/nonexistent-repo" ;;

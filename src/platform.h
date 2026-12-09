@@ -13,7 +13,7 @@ int plat_poll(fk_input *out, int max, int timeout_ms, const int *extra_fds, int 
 void plat_present(const fk_canvas *c);
 void plat_shutdown(void);
 /* Backlight: 0 turns the screen off, 1 restores it. */
-void plat_backlight(int on);
+int plat_backlight(int on);   /* 0 on success, -1 if the screen could not be turned off */
 int plat_backlight_lit(void);   /* 1 if lit */
 /* Device probe: prints framebuffer + input info, shows a test card, logs key events. */
 int plat_probe(const fk_config *cfg);

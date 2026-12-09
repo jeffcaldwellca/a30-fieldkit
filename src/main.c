@@ -474,9 +474,10 @@ int main(int argc, char **argv) {
         long sec = now / 1000;
         if (sec != a->last_second) { a->last_second = sec; a->dirty = 1; }   /* clock, timers */
         if (uip_take_screen_off(a->ui) || so_idle_due(&a->so, now, a->cfg.screen_off_after)) {
-            so_set_off(&a->so, 1, now);
-            plat_backlight(0);
-            a->held = 0;
+            if (plat_backlight(0) == 0) {   /* only believe it is off if it really went dark */
+                so_set_off(&a->so, 1, now);
+                a->held = 0;
+            } else a->so.last_ms = now;      /* failed: try again after another idle period */
         }
         if (a->so.off) a->dirty = 0;   /* nothing to draw while dark (still draw for a screenshot) */
         if (a->dirty || a->screenshot_at) { render(a); a->dirty = 0; }

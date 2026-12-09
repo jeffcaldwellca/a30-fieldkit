@@ -96,15 +96,26 @@ void plat_present(const fk_canvas *c) {
     ioctl(fb_fd, FBIOPAN_DISPLAY, &vinfo);
 }
 
-void plat_backlight(int on) {
-    if (on) { if (bl_dark) bl_on(FK_LCDBL_PATH, bl_saved); bl_dark = 0; }
-    else if (!bl_dark) { bl_off(FK_LCDBL_PATH, &bl_saved); bl_dark = 1; }
+int plat_backlight(int on) {
+    if (on) {
+        /* Only write if it is really dark: someone else may have turned it on and set a level. */
+        if (bl_dark && bl_read(FK_LCDBL_PATH) == 0) bl_on(FK_LCDBL_PATH, bl_saved);
+        bl_dark = 0;
+        return 0;
+    }
+    /* Trust the file, not our flag: it may have been overridden or an earlier write may have failed.
+     * Keep the saved level if it is already 0 and we darkened it. */
+    int cur = bl_read(FK_LCDBL_PATH);
+    if (cur == 0 && bl_dark) return 0;
+    if (bl_off(FK_LCDBL_PATH, &bl_saved)) return -1;
+    bl_dark = 1;
+    return 0;
 }
 
 int plat_backlight_lit(void) { return bl_read(FK_LCDBL_PATH) != 0; }
 
 void plat_shutdown(void) {
-    if (bl_dark) plat_backlight(1);
+    plat_backlight(1);
     if (grabbed_fd >= 0) ioctl(grabbed_fd, EVIOCGRAB, 0);
     for (int i = 0; i < n_in; i++) close(in_fds[i]);
     n_in = 0;

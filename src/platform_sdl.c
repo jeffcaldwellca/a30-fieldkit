@@ -117,9 +117,10 @@ void plat_present(const fk_canvas *c) {
     SDL_RenderPresent(ren);
 }
 
-void plat_backlight(int on) {
+int plat_backlight(int on) {
     dark = !on;
     if (ren) { SDL_RenderClear(ren); if (!dark && tex) SDL_RenderCopy(ren, tex, NULL, NULL); SDL_RenderPresent(ren); }
+    return 0;
 }
 
 int plat_backlight_lit(void) { return !dark; }

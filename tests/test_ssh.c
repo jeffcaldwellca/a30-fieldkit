@@ -444,3 +444,47 @@ TEST(logshell_command_log_respects_logging_switch) {
     T_ASSERT(find_log(app, "ssh-commands.log") == NULL);
     rmrf(app);
 }
+
+TEST(ssh_idle_expiry) {
+    long since = 1000;
+    T_EQ_INT(sshd_idle_expired(1000 + 119 * 60, &since, 0, 120), 0);
+    T_EQ_INT(sshd_idle_expired(1000 + 120 * 60, &since, 0, 120), 1);
+    /* someone connected: the clock restarts from then */
+    since = 1000;
+    T_EQ_INT(sshd_idle_expired(5000, &since, 1, 120), 0);
+    T_EQ_INT(since, 5000);
+    T_EQ_INT(sshd_idle_expired(5000 + 119 * 60, &since, 0, 120), 0);
+    T_EQ_INT(sshd_idle_expired(5000 + 120 * 60, &since, 0, 120), 1);
+    /* 0 = never */
+    since = 0;
+    T_EQ_INT(sshd_idle_expired(1000000, &since, 0, 0), 0);
+}
+
+#ifdef __linux__
+#include "../src/procs.h"
+TEST(procs_find_by_cmdline_and_environ) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        setenv("SSH_CLIENT", "10.7.7.7 5000 1337", 1);
+        setpgid(0, 0);
+        /* sh stays the parent (a command follows sleep), so its cmdline keeps the marker */
+        execl("/bin/sh", "sh", "-c", "sleep 30; : fk_marker_sleep", (char *)NULL);
+        _exit(127);
+    }
+    usleep(200000);
+    pid_t found[8];
+    int n = procs_matching("fk_marker_sleep", found, 8);
+    char v[64] = "";
+    int env_rc = n == 1 ? procs_environ_value(found[0], "SSH_CLIENT", v, sizeof v) : -1;
+    int missing = n == 1 ? procs_environ_value(found[0], "NOT_SET_ANYWHERE", v + 32, 32) : 0;
+    int killed = kill_cmdline_matching("fk_marker_sleep", SIGTERM);
+    kill(-pid, SIGTERM);   /* and the sleep */
+    waitpid(pid, NULL, 0);
+    T_EQ_INT(killed, 1);
+    T_EQ_INT(n, 1);
+    T_EQ_INT(found[0], pid);
+    T_EQ_INT(env_rc, 0);
+    T_EQ_STR(v, "10.7.7.7 5000 1337");
+    T_EQ_INT(missing, -1);
+}
+#endif

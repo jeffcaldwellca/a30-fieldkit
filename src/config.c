@@ -1,5 +1,6 @@
 #include "config.h"
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +107,7 @@ void config_defaults(fk_config *c, int is_device) {
     copy(c->iface, sizeof c->iface, is_device ? "wlan0" : desk_iface);
     c->sessions_log = 1;
     c->ssh_port = 1337;
+    c->ssh_stop_after_idle = 120;
     copy(c->ntp_server, sizeof c->ntp_server, "pool.ntp.org");
     copy(c->shell, sizeof c->shell, is_device ? "/bin/sh" : desk_shell);
     c->nquick = 5;
@@ -147,6 +149,9 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
             if (!bad) c->ssh_port = iv;
         } else if (!strcmp(s, "ssh") && !strcmp(k, "keep_running")) {
             bad = ini_bool(v, &c->ssh_keep_running);
+        } else if (!strcmp(s, "ssh") && !strcmp(k, "stop_after_idle")) {
+            bad = to_int(v, &iv) || iv < 0 || iv > 10080;   /* up to a week */
+            if (!bad) c->ssh_stop_after_idle = iv;
         } else if (!strcmp(s, "time") && !strcmp(k, "ntp_server")) {
             bad = strlen(v) >= sizeof c->ntp_server;
             if (!bad) copy(c->ntp_server, sizeof c->ntp_server, v);
@@ -172,6 +177,89 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
     }
     free(e);
     return rc;
+}
+
+static int write_all(int fd, const char *s, size_t n) {
+    while (n) {
+        ssize_t w = write(fd, s, n);
+        if (w < 0) { if (errno == EINTR) continue; return -1; }
+        s += w; n -= (size_t)w;
+    }
+    return 0;
+}
+
+int config_set_value(const char *path, const char *section, const char *key, const char *value,
+                     char *err, size_t errlen) {
+    size_t len = 0;
+    char *text = read_file(path, &len);
+    if (!text) {
+        if (errno != ENOENT) { snprintf(err, errlen, "Could not read %s: %s", path, strerror(errno)); return -1; }
+        text = calloc(1, 1);
+        if (!text) { snprintf(err, errlen, "Out of memory"); return -1; }
+        len = 0;
+    }
+    /* Find the key's line in [section] (rs..re, without the line ending), or where
+     * the section's last non-blank line ends (ins). */
+    char cur[64] = "";
+    int in_sec = 0, have_sec = 0;
+    size_t rs = 0, re = 0, ins = 0;
+    int found = 0;
+    for (size_t off = 0; off < len;) {
+        const char *nl = memchr(text + off, '\n', len - off);
+        size_t end = nl ? (size_t)(nl - text) : len, next = nl ? end + 1 : len;
+        size_t cend = end > off && text[end - 1] == '\r' ? end - 1 : end;
+        char line[512];
+        size_t l = cend - off < sizeof line - 1 ? cend - off : sizeof line - 1;
+        memcpy(line, text + off, l); line[l] = 0;
+        trim(line);
+        if (line[0] == '[') {
+            char *e = strchr(line, ']');
+            if (e) { *e = 0; copy(cur, sizeof cur, line + 1); trim(cur); }
+            in_sec = !strcmp(cur, section);
+            if (in_sec) { have_sec = 1; ins = next; }
+        } else if (in_sec && line[0]) {
+            ins = next;
+            char *eq = line[0] != '#' && line[0] != ';' ? strchr(line, '=') : NULL;
+            if (eq) {
+                *eq = 0; trim(line);
+                if (!strcmp(line, key)) { rs = off; re = cend; found = 1; break; }
+            }
+        }
+        off = next;
+    }
+    size_t cap = len + strlen(section) + strlen(key) + strlen(value) + 16;
+    char *out = malloc(cap);
+    if (!out) { free(text); snprintf(err, errlen, "Out of memory"); return -1; }
+    int n;
+    int nl_before = len && text[len - 1] != '\n';
+    if (found)
+        n = snprintf(out, cap, "%.*s%s = %s%s", (int)rs, text, key, value, text + re);
+    else if (have_sec)
+        n = snprintf(out, cap, "%.*s%s%s = %s\n%s", (int)ins, text, ins == len && nl_before ? "\n" : "",
+                     key, value, text + ins);
+    else
+        n = snprintf(out, cap, "%s%s%s[%s]\n%s = %s\n", text, nl_before ? "\n" : "", len ? "\n" : "",
+                     section, key, value);
+    free(text);
+
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    unlink(tmp);
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    int rc = fd < 0 || write_all(fd, out, (size_t)n) || fsync(fd);
+    int saved = errno;
+    if (fd >= 0 && close(fd)) { rc = 1; saved = errno; }
+    if (!rc && rename(tmp, path)) { rc = 1; saved = errno; }
+    free(out);
+    if (rc) {
+        unlink(tmp);
+        snprintf(err, errlen, "Could not save %s: %s", path, strerror(saved));
+        return -1;
+    }
+    return 0;
 }
 
 int keymap_button_for_code(const fk_config *c, int code) {

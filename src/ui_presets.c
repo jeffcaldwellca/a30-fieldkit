@@ -16,7 +16,7 @@
 #define OUT_MAX 1500
 #define OUT_W 128
 #define PICK_MAX 256
-enum { SYS_SSH, SYS_NTP, SYS_SETTIME, SYS_LOGS, SYS_HELP, SYS_COUNT };
+enum { SYS_SSH, SYS_SSH_KEEP, SYS_NTP, SYS_SETTIME, SYS_LOGS, SYS_HELP, SYS_COUNT };
 #define MAX_PRESETS 64
 #define VIEW_MAX_BYTES (4 * 1024 * 1024)
 
@@ -136,7 +136,11 @@ const char *uip_list_label(ui_presets *u, int i) {
     if (i < 0 || i >= list_len(u)) return NULL;
     if (i < u->np) return u->p[i].name;
     switch (i - u->np) {
-    case SYS_SSH: snprintf(label, sizeof label, "SSH: %s (port %d)", sshd_running() ? "on" : "off", u->cfg->ssh_port); break;
+    case SYS_SSH:
+        if (!sshd_running()) snprintf(label, sizeof label, "SSH: off (port %d)", u->cfg->ssh_port);
+        else snprintf(label, sizeof label, "SSH: on (port %d, %d connected)", u->cfg->ssh_port, sshd_connections_cached());
+        break;
+    case SYS_SSH_KEEP: snprintf(label, sizeof label, "SSH after exit: %s", u->cfg->ssh_keep_running ? "stays on" : "stops"); break;
     case SYS_NTP: snprintf(label, sizeof label, "Sync clock (NTP)%s", timesrc_ntp_running() ? " - running" : ""); break;
     case SYS_SETTIME: snprintf(label, sizeof label, "Set clock"); break;
     case SYS_LOGS: snprintf(label, sizeof label, "View logs"); break;
@@ -615,6 +619,15 @@ static void system_item(ui_presets *u, int which) {
         if (u->ni.ip) ip_str(u->ni.ip, ip, sizeof ip);
         snprintf(m, sizeof m, "SSH running. Connect with: ssh -p %d root@%s", u->cfg->ssh_port, ip);
         message(u, UI_LIST, m);
+    } else if (which == SYS_SSH_KEEP) {
+        /* Applies now (main checks it on exit) and is saved for next time. */
+        u->cfg->ssh_keep_running = !u->cfg->ssh_keep_running;
+        char path[700], m[400];
+        snprintf(path, sizeof path, "%s/fieldkit.conf", u->cfg->app_dir);
+        if (config_set_value(path, "ssh", "keep_running", u->cfg->ssh_keep_running ? "yes" : "no", err, sizeof err)) {
+            snprintf(m, sizeof m, "Changed until you leave Field Kit, but not saved to fieldkit.conf. %s", err);
+            message(u, UI_LIST, m);
+        }
     } else if (which == SYS_NTP) {
         if (timesrc_kind() == TS_SYSTEM) { message(u, UI_LIST, "The desktop build uses the system clock."); return; }
         if (timesrc_ntp_start(busybox, u->cfg->ntp_server, 15)) { message(u, UI_LIST, "A clock sync is already running."); return; }
@@ -834,11 +847,22 @@ static void draw_list(ui_presets *u, fk_canvas *c, int y0) {
     else if (u->sel >= u->np) {
         static const char *sys_desc[SYS_COUNT] = {
             "Key-only SSH on the device. Put your public key in FieldKit/ssh/authorized_keys.",
+            NULL,   /* SYS_SSH_KEEP: built below */
             "Set the clock from the network so log times are trustworthy.",
             "Set the clock by hand when there's no internet.",
             "Read preset logs and shell transcripts on the device.",
             "Buttons for each mode and where things are saved."};
-        wrap_text(c, 8, dy, 78, sys_desc[u->sel - u->np], FK_DIM, 2);
+        char keep[200];
+        const char *d = sys_desc[u->sel - u->np];
+        if (u->sel - u->np == SYS_SSH_KEEP) {
+            int m = u->cfg->ssh_stop_after_idle;
+            char off[80];
+            if (m > 0) snprintf(off, sizeof off, "Either way it turns off after %d min with nobody connected.", m);
+            else snprintf(off, sizeof off, "It never turns itself off (stop_after_idle = 0).");
+            snprintf(keep, sizeof keep, "Whether SSH keeps running after you leave Field Kit, e.g. to play a game. %s", off);
+            d = keep;
+        }
+        wrap_text(c, 8, dy, 78, d, FK_DIM, 2);
     }
     char tl[120], h[200];
     timesrc_label(tl, sizeof tl);

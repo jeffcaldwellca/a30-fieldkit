@@ -22,5 +22,18 @@ int sshd_stage_keys(const char *app_dir, const char *stage_dir, char *err, size_
 int sshd_forced_command(const char *app_dir, char *out, size_t n);
 int sshd_start(const fk_config *cfg, char *err, size_t n);
 int sshd_running(void);
+/* Also stops the idle watcher and every open SSH session. */
 void sshd_stop(void);
+/* Open SSH connections (Linux /proc). With ips, also the distinct client addresses,
+ * at most max_ips, count in *n_ips. */
+int sshd_connections(char ips[][48], int max_ips, int *n_ips);
+/* sshd_connections(), re-checked at most every 2 s (for the status bar). */
+int sshd_connections_cached(void);
+/* 1 once nobody has been connected for `minutes` (0 = never); resets *idle_since
+ * (seconds) whenever someone is. */
+int sshd_idle_expired(long now, long *idle_since, int connections, int minutes);
+/* fieldkit --ssh-watch: started by sshd_start; stops SSH after [ssh] stop_after_idle. */
+int sshd_watch_main(const fk_config *cfg);
+/* The message the watcher left when it last turned SSH off this boot; -1 if none. */
+int sshd_idle_stop_note(char *out, size_t n);
 #endif

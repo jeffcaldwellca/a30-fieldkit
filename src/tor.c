@@ -1,4 +1,7 @@
 #include "tor.h"
+#include "sshd.h"
+#include "transcript.h"
+#include <dirent.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -121,4 +124,85 @@ int tor_restart_due(long now_s, long *last_try_s, int *fails) {
     if (*fails >= 5) return -1;
     if (now_s - *last_try_s >= 60) { *last_try_s = now_s; return 1; }
     return 0;
+}
+
+/* Copies one regular file (never a symlink) to dst as 0600. 1 copied, 0 src missing,
+ * -1 failed (err says which file). */
+static int copy_regular(const char *src, const char *dst, const char *label, char *err, size_t n) {
+    int in = open(src, O_RDONLY | O_NOFOLLOW);
+    if (in < 0) {
+        if (errno == ENOENT) return 0;
+        snprintf(err, n, "Cannot read %s (symlinks are not allowed)", label);
+        return -1;
+    }
+    struct stat st;
+    if (fstat(in, &st) || !S_ISREG(st.st_mode)) {
+        close(in);
+        snprintf(err, n, "%s is not a regular file", label);
+        return -1;
+    }
+    unlink(dst);
+    int out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (out < 0) { close(in); snprintf(err, n, "Cannot write %s", label); return -1; }
+    char buf[4096];
+    int ok = 1;
+    for (;;) {
+        ssize_t r = read(in, buf, sizeof buf);
+        if (r < 0) { ok = 0; break; }
+        if (r == 0) break;
+        if (write(out, buf, (size_t)r) != r) { ok = 0; break; }
+    }
+    if (fchmod(out, 0600)) ok = 0;
+    close(in);
+    close(out);
+    if (!ok) { unlink(dst); snprintf(err, n, "Cannot copy %s", label); return -1; }
+    return 1;
+}
+
+static const char *const onion_files[] = {"hs_ed25519_secret_key", "hs_ed25519_public_key", "hostname"};
+
+int tor_stage_onion(const char *app_dir, const char *hs_dir, char *err, size_t n) {
+    char src[700], dst[700], ac[700];
+    if (sshd_private_dir(hs_dir, err, n)) return -1;
+    for (size_t i = 0; i < 3; i++) {
+        snprintf(src, sizeof src, "%s/tor/onion/%s", app_dir, onion_files[i]);
+        snprintf(dst, sizeof dst, "%s/%s", hs_dir, onion_files[i]);
+        if (copy_regular(src, dst, onion_files[i], err, n) < 0) return -1;
+    }
+    snprintf(ac, sizeof ac, "%s/authorized_clients", hs_dir);
+    if (sshd_private_dir(ac, err, n)) return -1;
+    snprintf(src, sizeof src, "%s/tor/authorized_clients", app_dir);
+    DIR *d = opendir(src);
+    if (!d) return 0;
+    struct dirent *e;
+    int rc = 0;
+    while (rc == 0 && (e = readdir(d))) {
+        size_t len = strlen(e->d_name);
+        if (len < 6 || strcmp(e->d_name + len - 5, ".auth") != 0) continue;
+        char from[1100], to[1100];
+        snprintf(from, sizeof from, "%s/%s", src, e->d_name);
+        snprintf(to, sizeof to, "%s/%s", ac, e->d_name);
+        if (copy_regular(from, to, e->d_name, err, n) < 0) rc = -1;
+    }
+    closedir(d);
+    return rc;
+}
+
+int tor_save_onion(const char *hs_dir, const char *app_dir) {
+    char card_key[700], hs_key[700], dir[700], err[200];
+    snprintf(card_key, sizeof card_key, "%s/tor/onion/%s", app_dir, onion_files[0]);
+    snprintf(hs_key, sizeof hs_key, "%s/%s", hs_dir, onion_files[0]);
+    struct stat st;
+    if (lstat(card_key, &st) == 0) return 0;
+    if (lstat(hs_key, &st) || !S_ISREG(st.st_mode)) return 0;
+    snprintf(dir, sizeof dir, "%s/tor/onion", app_dir);
+    if (mkdirs(dir)) return -1;
+    int rc = 0;
+    for (size_t i = 0; i < 3; i++) {
+        char from[700], to[700];
+        snprintf(from, sizeof from, "%s/%s", hs_dir, onion_files[i]);
+        snprintf(to, sizeof to, "%s/%s", dir, onion_files[i]);
+        if (copy_regular(from, to, onion_files[i], err, sizeof err) < 0) rc = -1;
+    }
+    return rc;
 }

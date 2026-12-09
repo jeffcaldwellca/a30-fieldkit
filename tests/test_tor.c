@@ -1,6 +1,7 @@
 #include "t.h"
 #include "../src/tor.h"
 #include "../src/config.h"
+#include "../src/transcript.h"
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -130,4 +131,97 @@ TEST(tor_restart_policy) {
     T_EQ_INT(tor_restart_due(60, &last, &fails), 1);
     fails = 5;
     T_EQ_INT(tor_restart_due(1000, &last, &fails), -1);
+}
+
+static void tmk(char *dir) { strcpy(dir, "/tmp/fk_tor_XXXXXX"); mkdtemp(dir); }
+static void tput(const char *dir, const char *rel, const char *text) {
+    char p[512]; snprintf(p, sizeof p, "%s/%s", dir, rel);
+    char d[512]; snprintf(d, sizeof d, "%s", p); *strrchr(d, '/') = 0; mkdirs(d);
+    FILE *f = fopen(p, "w"); fputs(text, f); fclose(f);
+    chmod(p, 0666);
+}
+static void trm(const char *dir) { char c[300]; snprintf(c, sizeof c, "rm -rf '%s'", dir); system(c); }
+static int mode_of(const char *dir, const char *rel) {
+    char p[512]; snprintf(p, sizeof p, "%s/%s", dir, rel);
+    struct stat st; return stat(p, &st) ? -1 : (int)(st.st_mode & 0777);
+}
+
+TEST(tor_stage_copies_keys_and_auth) {
+    char app[64], hs[128], err[200] = "";
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    tput(app, "tor/onion/hs_ed25519_secret_key", "SECRET");
+    tput(app, "tor/onion/hs_ed25519_public_key", "PUBLIC");
+    tput(app, "tor/onion/hostname", "x.onion\n");
+    tput(app, "tor/authorized_clients/laptop.auth", "auth");
+    tput(app, "tor/authorized_clients/notes.txt", "hi");
+    T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), 0);
+    T_EQ_INT(mode_of(app, "hs"), 0700);
+    T_EQ_INT(mode_of(hs, "hs_ed25519_secret_key"), 0600);
+    T_EQ_INT(mode_of(hs, "hs_ed25519_public_key"), 0600);
+    T_EQ_INT(mode_of(hs, "hostname"), 0600);
+    T_EQ_INT(mode_of(hs, "authorized_clients"), 0700);
+    T_EQ_INT(mode_of(hs, "authorized_clients/laptop.auth"), 0600);
+    T_EQ_INT(mode_of(hs, "authorized_clients/notes.txt"), -1);
+    trm(app);
+}
+
+TEST(tor_stage_secret_key_only) {
+    char app[64], hs[128], err[200] = "";
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    tput(app, "tor/onion/hs_ed25519_secret_key", "SECRET");
+    T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), 0);
+    T_EQ_INT(mode_of(hs, "hs_ed25519_secret_key"), 0600);
+    T_EQ_INT(mode_of(hs, "hs_ed25519_public_key"), -1);
+    T_EQ_INT(mode_of(hs, "hostname"), -1);
+    char p[200]; snprintf(p, sizeof p, "%s/hs_ed25519_secret_key", hs);
+    char *s = read_file(p, NULL);
+    T_ASSERT(s != NULL);
+    T_EQ_STR(s, "SECRET");
+    free(s);
+    trm(app);
+}
+
+TEST(tor_stage_no_keys_ok) {
+    char app[64], hs[128], err[200] = "";
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), 0);
+    T_EQ_INT(mode_of(app, "hs"), 0700);
+    T_EQ_INT(mode_of(hs, "authorized_clients"), 0700);
+    T_EQ_INT(mode_of(hs, "hs_ed25519_secret_key"), -1);
+    T_EQ_INT(mode_of(hs, "hostname"), -1);
+    trm(app);
+}
+
+TEST(tor_stage_refuses_symlinked_key) {
+    char app[64], hs[128], err[200] = "";
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    tput(app, "real_key", "SECRET");
+    char dir[200], tgt[200], lnk[200];
+    snprintf(dir, sizeof dir, "%s/tor/onion", app); mkdirs(dir);
+    snprintf(tgt, sizeof tgt, "%s/real_key", app);
+    snprintf(lnk, sizeof lnk, "%s/hs_ed25519_secret_key", dir);
+    T_EQ_INT(symlink(tgt, lnk), 0);
+    T_ASSERT(tor_stage_onion(app, hs, err, sizeof err) != 0);
+    T_CONTAINS(err, "hs_ed25519_secret_key");
+    trm(app);
+}
+
+TEST(tor_save_onion_copies_back_once) {
+    char app[64], hs[128];
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    tput(app, "hs/hs_ed25519_secret_key", "ONE");
+    tput(app, "hs/hs_ed25519_public_key", "PUB");
+    tput(app, "hs/hostname", "x.onion\n");
+    T_EQ_INT(tor_save_onion(hs, app), 0);
+    T_EQ_INT(mode_of(app, "tor/onion/hs_ed25519_secret_key") >= 0, 1);
+    T_EQ_INT(mode_of(app, "tor/onion/hs_ed25519_public_key") >= 0, 1);
+    T_EQ_INT(mode_of(app, "tor/onion/hostname") >= 0, 1);
+    tput(app, "hs/hs_ed25519_secret_key", "TWO");
+    T_EQ_INT(tor_save_onion(hs, app), 0);
+    char p[200]; snprintf(p, sizeof p, "%s/tor/onion/hs_ed25519_secret_key", app);
+    char *s = read_file(p, NULL);
+    T_ASSERT(s != NULL);
+    T_EQ_STR(s, "ONE");
+    free(s);
+    trm(app);
 }

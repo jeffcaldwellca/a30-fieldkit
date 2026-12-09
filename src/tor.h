@@ -21,4 +21,10 @@ void tor_client_label(const char *ip, int tor_on, char *out, size_t n);
  * The caller bumps *fails on a restart that doesn't yield a running Tor and resets
  * it to 0 once Tor reaches done. */
 int tor_restart_due(long now_s, long *last_try_s, int *fails);
+/* Copies the onion keys and *.auth client files from <app_dir>/tor/ into hs_dir (0700,
+ * files 0600), refusing symlinks. 0 even when the card has no keys. */
+int tor_stage_onion(const char *app_dir, const char *hs_dir, char *err, size_t n);
+/* If the card has no secret key and hs_dir has one, copies the three onion files to
+ * <app_dir>/tor/onion/. 0 on success or nothing to do. */
+int tor_save_onion(const char *hs_dir, const char *app_dir);
 #endif

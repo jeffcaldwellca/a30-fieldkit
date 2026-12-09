@@ -1,6 +1,7 @@
 #include "sshd.h"
 #include "config.h"
 #include "procs.h"
+#include "tor.h"
 #include "transcript.h"
 #include <ctype.h>
 #include <errno.h>
@@ -87,7 +88,14 @@ int sshd_chain_safe(const char *path) {
     }
 }
 
+static char stage_override[256];
+
+void sshd_stage_root_for_test(const char *dir) {
+    snprintf(stage_override, sizeof stage_override, "%s", dir ? dir : "");
+}
+
 int sshd_pick_stage_root(char *out, size_t n) {
+    if (stage_override[0]) { snprintf(out, n, "%s", stage_override); return 0; }
     for (size_t i = 0; i < sizeof stage_candidates / sizeof *stage_candidates; i++) {
         if (!sshd_chain_safe(stage_candidates[i])) continue;
         snprintf(out, n, "%s/%s", stage_candidates[i], STAGE_NAME);
@@ -170,10 +178,12 @@ int sshd_forced_command(const char *app_dir, char *out, size_t n) {
 #define IDLE_STOP_FILE "ssh-idle-stopped"
 
 /* Starts "fieldkit --ssh-watch" fully detached (own session, no inherited
- * descriptors), unless the idle stop is off or a watcher is already running.
+ * descriptors) when there is something to watch (the idle stop, or Tor while remote
+ * access is on), unless a watcher is already running.
  * Only async-signal-safe calls between fork and exec: the app may have threads. */
 static void spawn_watch(const fk_config *cfg) {
-    if (cfg->ssh_stop_after_idle <= 0 || kill_cmdline_matching(WATCH_NEEDLE, 0) > 0) return;
+    if (cfg->ssh_stop_after_idle <= 0 && !tor_marked(TOR_MARK_WANTED)) return;
+    if (kill_cmdline_matching(WATCH_NEEDLE, 0) > 0) return;
     char exe[700], dir[512];
     snprintf(exe, sizeof exe, "%s/fieldkit", cfg->app_dir);
     snprintf(dir, sizeof dir, "%s", cfg->app_dir);
@@ -228,21 +238,33 @@ int sshd_start(const fk_config *cfg, char *err, size_t n) {
     return -1;
 }
 
+static int stop_calls;
+
+int sshd_stop_calls_for_test(void) { return stop_calls; }
+
 void sshd_stop(void) {
+    stop_calls++;
+    /* Tor follows SSH: every way of stopping SSH also closes the remote path. Clear
+     * the intent first so the watcher doesn't restart Tor. */
+    tor_mark(TOR_MARK_WANTED, 0);
+    tor_stop();
     kill_cmdline_matching(WATCH_NEEDLE, SIGTERM);
     char pf[300];
-    if (pid_path(pf, sizeof pf)) return;
-    pid_t p = read_pid();
-    if (p > 0) kill(p, SIGTERM);
-    /* Established sessions too: hang up the logged shells first so each transcript
-     * gets its footer, then stop the per-connection dropbear processes (forks of
-     * the listener, recognisable by our pid-file argument). */
-    if (kill_cmdline_matching("fieldkit --log-shell", SIGHUP) > 0) usleep(1500000);
-    char needle[320];
-    snprintf(needle, sizeof needle, "-P %s", pf);
-    kill_cmdline_matching(needle, SIGTERM);
-    char root[256];
-    if (p > 0 && sshd_pick_stage_root(root, sizeof root) == 0 && sshd_chain_safe(root)) unlink(pf);
+    if (pid_path(pf, sizeof pf) == 0) {
+        pid_t p = read_pid();
+        if (p > 0) kill(p, SIGTERM);
+        /* Established sessions too: hang up the logged shells first so each transcript
+         * gets its footer, then stop the per-connection dropbear processes (forks of
+         * the listener, recognisable by our pid-file argument). */
+        if (kill_cmdline_matching("fieldkit --log-shell", SIGHUP) > 0) usleep(1500000);
+        char needle[320];
+        snprintf(needle, sizeof needle, "-P %s", pf);
+        kill_cmdline_matching(needle, SIGTERM);
+        char root[256];
+        if (p > 0 && sshd_pick_stage_root(root, sizeof root) == 0 && sshd_chain_safe(root)) unlink(pf);
+    }
+    /* SSH started by hand after this counts as the user's, not remote access's. */
+    tor_mark(TOR_MARK_STARTED_SSH, 0);
 }
 
 int fk_state_path(const char *name, char *out, size_t n) {
@@ -311,10 +333,12 @@ static long boot_seconds(void) {
 }
 
 int sshd_watch_main(const fk_config *cfg) {
-    if (cfg->ssh_stop_after_idle <= 0) return 0;
+    if (cfg->ssh_stop_after_idle <= 0 && !tor_marked(TOR_MARK_WANTED)) return 0;
     long since = boot_seconds();
     while (sshd_running()) {
-        if (sshd_idle_expired(boot_seconds(), &since, sshd_connections(NULL, 0, NULL), cfg->ssh_stop_after_idle)) {
+        tor_supervise_tick(cfg, boot_seconds());
+        if (cfg->ssh_stop_after_idle > 0 &&
+            sshd_idle_expired(boot_seconds(), &since, sshd_connections(NULL, 0, NULL), cfg->ssh_stop_after_idle)) {
             sshd_stop();
             char note[300];
             if (fk_state_path(IDLE_STOP_FILE, note, sizeof note) == 0) {

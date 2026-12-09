@@ -1,5 +1,6 @@
 #include "t.h"
 #include "../src/tor.h"
+#include "../src/sshd.h"
 #include "../src/config.h"
 #include "../src/transcript.h"
 #include <stdlib.h>
@@ -8,20 +9,21 @@
 
 TEST(tor_paths_layout) {
     tor_paths p;
-    tor_paths_for("/run/fieldkit", &p);
+    tor_paths_for("/run/fieldkit", "/tmp/fieldkit-tor", &p);
     T_EQ_STR(p.dir, "/run/fieldkit/tor");
-    T_EQ_STR(p.data, "/run/fieldkit/tor/data");
+    T_EQ_STR(p.data, "/tmp/fieldkit-tor/data");
     T_EQ_STR(p.hs, "/run/fieldkit/tor/hs");
     T_EQ_STR(p.torrc, "/run/fieldkit/tor/torrc");
-    T_EQ_STR(p.log, "/run/fieldkit/tor/tor.log");
+    T_EQ_STR(p.log, "/tmp/fieldkit-tor/tor.log");
     T_EQ_STR(p.pid, "/run/fieldkit/tor/tor.pid");
+    T_EQ_STR(TOR_CACHE_ROOT, "/tmp/fieldkit-tor");
 }
 
 TEST(tor_torrc_contents) {
     char root[64] = "/tmp/fk_tor_XXXXXX";
     T_ASSERT(mkdtemp(root) != NULL);
     tor_paths p;
-    tor_paths_for(root, &p);
+    tor_paths_for(root, root, &p);
     mkdir(p.dir, 0700);
     char err[200] = "";
     T_EQ_INT(tor_write_torrc(&p, 1337, err, sizeof err), 0);
@@ -255,4 +257,170 @@ TEST(tor_save_onion_creates_card_folder_and_files) {
     T_EQ_STR(s, "ONE");
     free(s);
     trm(app);
+}
+
+/* ---- process control and remote start/stop (desktop: no /proc, so Tor never runs) ---- */
+
+static void seams_on(char *stage, char *cache) {
+    tmk(stage);
+    snprintf(cache, 128, "%s/cache", stage);
+    mkdir(cache, 0700);
+    sshd_stage_root_for_test(stage);
+    tor_cache_root_for_test(cache);
+}
+static void seams_off(const char *stage) {
+    sshd_stage_root_for_test(NULL);
+    tor_cache_root_for_test(NULL);
+    trm(stage);
+}
+
+TEST(tor_markers_round_trip) {
+    char stage[64], cache[128];
+    seams_on(stage, cache);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    tor_mark(TOR_MARK_WANTED, 1);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 1);
+    T_EQ_INT(mode_of(stage, TOR_MARK_WANTED), 0600);
+    T_EQ_INT(tor_marked(TOR_MARK_STARTED_SSH), 0);
+    tor_mark(TOR_MARK_WANTED, 1);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 1);
+    tor_mark(TOR_MARK_WANTED, 0);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(mode_of(stage, TOR_MARK_WANTED), -1);
+    seams_off(stage);
+}
+
+TEST(tor_note_round_trip) {
+    char stage[64], cache[128], out[200] = "";
+    seams_on(stage, cache);
+    T_EQ_INT(tor_note(out, sizeof out) == 0, 0);
+    tor_set_note("Tor stopped and couldn't be restarted after 5 tries. Choose Remote (Tor) to start it again.");
+    T_EQ_INT(tor_note(out, sizeof out), 0);
+    T_EQ_STR(out, "Tor stopped and couldn't be restarted after 5 tries. Choose Remote (Tor) to start it again.");
+    tor_set_note("second");
+    T_EQ_INT(tor_note(out, sizeof out), 0);
+    T_EQ_STR(out, "second");
+    tor_set_note(NULL);
+    T_EQ_INT(tor_note(out, sizeof out) == 0, 0);
+    seams_off(stage);
+}
+
+TEST(remote_stop_leaves_users_ssh) {
+    char stage[64], cache[128];
+    seams_on(stage, cache);
+    tor_mark(TOR_MARK_WANTED, 1);
+    int before = sshd_stop_calls_for_test();
+    remote_stop();
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_marked(TOR_MARK_STARTED_SSH), 0);
+    T_EQ_INT(sshd_stop_calls_for_test(), before);
+    seams_off(stage);
+}
+
+TEST(remote_stop_stops_ssh_it_started) {
+    char stage[64], cache[128];
+    seams_on(stage, cache);
+    tor_mark(TOR_MARK_WANTED, 1);
+    tor_mark(TOR_MARK_STARTED_SSH, 1);
+    int before = sshd_stop_calls_for_test();
+    remote_stop();
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_marked(TOR_MARK_STARTED_SSH), 0);
+    T_EQ_INT(sshd_stop_calls_for_test(), before + 1);
+    seams_off(stage);
+}
+
+TEST(remote_start_refused_on_desktop_clears_markers) {
+    char stage[64], cache[128], err[200] = "";
+    seams_on(stage, cache);
+    tor_set_note("old note");
+    fk_config c; config_defaults(&c, 0);
+    T_ASSERT(remote_start(&c, err, sizeof err) != 0);
+    T_EQ_STR(err, "SSH runs on the device only");
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_marked(TOR_MARK_STARTED_SSH), 0);
+    char out[200];
+    T_EQ_INT(tor_note(out, sizeof out) == 0, 0);
+    seams_off(stage);
+}
+
+TEST(tor_start_refused_on_desktop) {
+    char stage[64], cache[128], err[200] = "";
+    seams_on(stage, cache);
+    fk_config c; config_defaults(&c, 0);
+    T_ASSERT(tor_start(&c, err, sizeof err) != 0);
+    T_EQ_STR(err, "Tor runs on the device only");
+    T_EQ_INT(tor_running(), 0);
+    seams_off(stage);
+}
+
+TEST(tor_state_with_fake_files) {
+    char stage[64], cache[128];
+    seams_on(stage, cache);
+    const char *addr = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+    char line[100]; snprintf(line, sizeof line, "%s\n", addr);
+    tput(cache, "tor.log", "Dec 09 [notice] Bootstrapped 100% (done): Done\n");
+    tput(stage, "tor/hs/hostname", line);
+    char p[300]; snprintf(p, sizeof p, "%s/tor/hs/hostname", stage); chmod(p, 0600);
+    snprintf(p, sizeof p, "%s/tor.log", cache); chmod(p, 0600);
+    fk_config c; config_defaults(&c, 0);
+    tor_state st;
+    memset(&st, 0x55, sizeof st);
+    tor_state_read(&c, &st);
+    T_EQ_INT(st.running, 0);
+    T_EQ_INT(st.ready, 0);
+    T_EQ_INT(st.pct, 100);
+    T_EQ_STR(st.step, "Done");
+    T_EQ_STR(st.onion, addr);
+    T_EQ_STR(st.note, "");
+    seams_off(stage);
+}
+
+TEST(tor_state_ignores_bad_hostname_and_missing_log) {
+    char stage[64], cache[128];
+    seams_on(stage, cache);
+    tput(stage, "tor/hs/hostname", "NOTANONION.onion\n");
+    char p[300]; snprintf(p, sizeof p, "%s/tor/hs/hostname", stage); chmod(p, 0600);
+    tor_set_note("a note");
+    fk_config c; config_defaults(&c, 0);
+    tor_state st;
+    tor_state_read(&c, &st);
+    T_EQ_INT(st.pct, 0);
+    T_EQ_STR(st.onion, "");
+    T_EQ_STR(st.note, "a note");
+    seams_off(stage);
+}
+
+TEST(tor_cmdline_recognises_tor) {
+    static const char wrap[] = "/mnt/SDCARD/App/FieldKit/lib/ld-musl-armhf.so.1\0--library-path\0"
+                               "/mnt/SDCARD/App/FieldKit/lib\0/mnt/SDCARD/App/FieldKit/libexec/tor\0-f\0/run/fieldkit/tor/torrc";
+    T_EQ_INT(tor_cmdline_is_tor(wrap, sizeof wrap - 1), 1);
+    static const char sys[] = "/usr/bin/tor\0-f\0/etc/tor/torrc";
+    T_EQ_INT(tor_cmdline_is_tor(sys, sizeof sys - 1), 1);
+    static const char db[] = "/mnt/SDCARD/App/FieldKit/bin/dropbear\0-p\0001337";
+    T_EQ_INT(tor_cmdline_is_tor(db, sizeof db - 1), 0);
+    static const char sh[] = "/bin/sh\0/run/fieldkit/tor";
+    T_EQ_INT(tor_cmdline_is_tor(sh, sizeof sh - 1), 0);
+    static const char socks[] = "/usr/libexec/torsocks\0x";
+    T_EQ_INT(tor_cmdline_is_tor(socks, sizeof socks - 1), 0);
+    T_EQ_INT(tor_cmdline_is_tor("", 0), 0);
+}
+
+TEST(tor_supervise_gives_up_after_5) {
+    char stage[64], cache[128], out[200];
+    seams_on(stage, cache);
+    fk_config c; config_defaults(&c, 0);   /* desktop: every tor_start fails */
+    long t = 5000000;
+    tor_supervise_tick(&c, t);             /* not wanted: nothing happens */
+    T_EQ_INT(tor_note(out, sizeof out) == 0, 0);
+    tor_mark(TOR_MARK_WANTED, 1);
+    long ticks[] = {0, 30, 60, 90, 120, 150, 180, 210, 240};
+    for (size_t i = 0; i < sizeof ticks / sizeof *ticks; i++) tor_supervise_tick(&c, t + ticks[i]);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 1);   /* five tries, one a minute */
+    T_EQ_INT(tor_note(out, sizeof out) == 0, 0);
+    tor_supervise_tick(&c, t + 250);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_note(out, sizeof out), 0);
+    T_EQ_STR(out, "Tor stopped and couldn't be restarted after 5 tries. Choose Remote (Tor) to start it again.");
+    seams_off(stage);
 }

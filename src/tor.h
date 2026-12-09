@@ -1,10 +1,18 @@
 #ifndef FK_TOR_H
 #define FK_TOR_H
 #include <stddef.h>
+#include <sys/types.h>
+#include "config.h"
+
+/* Tor's DataDirectory reaches ~8 MB and /run on the A30 is a 512 KB tmpfs, so the
+ * cache and log live in this private (0700) folder instead. */
+#define TOR_CACHE_ROOT "/tmp/fieldkit-tor"
 
 typedef struct { char dir[300], data[320], hs[320], torrc[320], log[320], pid[320]; } tor_paths;
-/* Runtime files under <stage_root>/tor. */
-void tor_paths_for(const char *stage_root, tor_paths *p);
+/* dir, hs, torrc and pid under <stage_root>/tor; data and log under cache_root. */
+void tor_paths_for(const char *stage_root, const char *cache_root, tor_paths *p);
+/* Tests: use dir instead of TOR_CACHE_ROOT. NULL restores it. */
+void tor_cache_root_for_test(const char *dir);
 /* Writes the torrc (0600): onion service to 127.0.0.1:<port>, no SOCKS port. */
 int tor_write_torrc(const tor_paths *p, int port, char *err, size_t n);
 
@@ -27,4 +35,49 @@ int tor_stage_onion(const char *app_dir, const char *hs_dir, char *err, size_t n
 /* If the card has no secret key and hs_dir has one, copies the three onion files to
  * <app_dir>/tor/onion/. 0 on success or nothing to do. */
 int tor_save_onion(const char *hs_dir, const char *app_dir);
+
+/* Runtime markers (empty private files in the stage root, via fk_state_path). */
+#define TOR_MARK_WANTED "tor-wanted"           /* remote access is meant to be on */
+#define TOR_MARK_STARTED_SSH "tor-started-ssh" /* remote access is what started SSH */
+#define TOR_NOTE "tor-note"                    /* message for --status / the connect screen */
+void tor_mark(const char *name, int on);
+int tor_marked(const char *name);
+/* NULL deletes the note. tor_note gives 0 and the first line if a note exists. */
+void tor_set_note(const char *text);
+int tor_note(char *out, size_t n);
+
+/* cmd is a NUL-separated argv of len bytes: 1 if an argument ends in "libexec/tor"
+ * (the bundled wrapper) or argv[0] is "tor" or ends in "/tor". */
+int tor_cmdline_is_tor(const char *cmd, size_t len);
+/* 1 only if pid is a running tor (Linux /proc check). */
+int tor_pid_is_tor(pid_t pid);
+int tor_running(void);
+/* Stages the onion keys, writes the torrc, clears the old log and starts bin/tor
+ * (which daemonises), then waits up to 2 s for its pid file. 0 if Tor is running. */
+int tor_start(const fk_config *cfg, char *err, size_t n);
+/* SIGTERM to the pid in the pid file, once it is confirmed to be tor. */
+void tor_stop(void);
+
+typedef struct {
+    int running, ready, pct, clock_skew;
+    char onion[64];   /* validated address, or "" */
+    char step[96];
+    long started_s;   /* wall-clock time the pid file was written; 0 if not running */
+    char note[200];
+} tor_state;
+/* ready = running && bootstrapped && onion[0]. The first time it sees ready, it
+ * copies new onion keys back to the SD card. */
+void tor_state_read(const fk_config *cfg, tor_state *st);
+/* tor_state_read(), refreshed at most every 2 s (for the status bar). */
+const tor_state *tor_state_cached(const fk_config *cfg);
+/* Keeps Tor up while TOR_MARK_WANTED is set: restarts it at most once a minute and,
+ * after 5 failed tries in a row, leaves a note and clears the mark. While Tor runs,
+ * copies new onion keys back to the SD card. now_s: a monotonic clock in seconds. */
+void tor_supervise_tick(const fk_config *cfg, long now_s);
+
+/* Turns remote access on: marks it wanted, starts SSH if needed (remembering that it
+ * did), syncs the clock if unset, then starts Tor. 0 on success, else err is set. */
+int remote_start(const fk_config *cfg, char *err, size_t n);
+/* Stops Tor, and SSH too if remote_start is what started it. */
+void remote_stop(void);
 #endif

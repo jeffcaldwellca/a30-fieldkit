@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
 ### Added
 - `nano`, as an easier editor than `vi`. It uses the bundled terminfo, so it
   works in the on-device terminal and over SSH.
@@ -78,6 +80,7 @@ build (macOS and Linux) and in ARMv7 Linux containers.
   overflow, negative C1 width, REP loop, UTF-8 off-by-one), each covered by a
   hostile-input test under ASan and ARMv7 UBSan.
 
-[Unreleased]: ../../compare/v0.2.0...HEAD
+[Unreleased]: ../../compare/v0.2.1...HEAD
+[0.2.1]: ../../compare/v0.2.0...v0.2.1
 [0.2.0]: ../../compare/v0.1.0...v0.2.0
 [0.1.0]: ../../releases/tag/v0.1.0

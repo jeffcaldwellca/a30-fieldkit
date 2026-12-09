@@ -225,3 +225,34 @@ TEST(tor_save_onion_copies_back_once) {
     free(s);
     trm(app);
 }
+
+TEST(tor_stage_drops_removed_auth_and_keys) {
+    char app[64], hs[128], err[200] = "";
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    tput(app, "tor/onion/hs_ed25519_secret_key", "SECRET");
+    tput(app, "tor/onion/hostname", "x.onion\n");
+    tput(app, "tor/authorized_clients/laptop.auth", "auth");
+    T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), 0);
+    T_EQ_INT(mode_of(hs, "authorized_clients/laptop.auth"), 0600);
+    char c[300];
+    snprintf(c, sizeof c, "rm -rf '%s/tor'", app); system(c);
+    T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), 0);
+    T_EQ_INT(mode_of(hs, "authorized_clients/laptop.auth"), -1);
+    T_EQ_INT(mode_of(hs, "authorized_clients"), 0700);
+    T_EQ_INT(mode_of(hs, "hs_ed25519_secret_key"), -1);
+    T_EQ_INT(mode_of(hs, "hostname"), -1);
+    trm(app);
+}
+
+TEST(tor_save_onion_creates_card_folder_and_files) {
+    char app[64], hs[128];
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    tput(app, "hs/hs_ed25519_secret_key", "ONE");
+    T_EQ_INT(tor_save_onion(hs, app), 0);
+    char p[200]; snprintf(p, sizeof p, "%s/tor/onion/hs_ed25519_secret_key", app);
+    char *s = read_file(p, NULL);
+    T_ASSERT(s != NULL);
+    T_EQ_STR(s, "ONE");
+    free(s);
+    trm(app);
+}

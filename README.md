@@ -1,5 +1,10 @@
 # A30 Field Kit
 
+[![CI](https://github.com/jeffcaldwellca/a30-fieldkit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jeffcaldwellca/a30-fieldkit/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/jeffcaldwellca/a30-fieldkit?sort=semver)](https://github.com/jeffcaldwellca/a30-fieldkit/releases)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Device: Miyoo A30 with spruceOS](https://img.shields.io/badge/device-Miyoo%20A30%20%C2%B7%20spruceOS-orange)](https://github.com/spruceUI/spruceOS)
+
 A pocket terminal and network checker for the **Miyoo A30** handheld running
 [spruceOS](https://github.com/spruceUI/spruceOS), built for **authorised**
 security work.

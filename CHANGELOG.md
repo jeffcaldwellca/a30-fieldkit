@@ -6,6 +6,26 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Presets: **SSH after exit** switches whether the SSH server keeps running after
+  you leave Field Kit (for example, to play a game), without editing
+  `fieldkit.conf` by hand. The choice applies right away and is saved to
+  `[ssh] keep_running`.
+- `fieldkit --list`, `fieldkit --run ID [--target VALUE] [--yes]` and
+  `fieldkit --save-found` run the presets from a shell or over SSH, with the
+  same scope limits, confirm step and logs as the Presets screen.
+- SSH turns itself off after `[ssh] stop_after_idle` minutes (default 120) with
+  nobody connected.
+- `fieldkit --status`, the SSH item in Presets and the status bar show how many
+  SSH clients are connected.
+- Docs: what spruceOS's sleep and in-game settings do to SSH while you play.
+- Docs: a shorter README, with guides in `docs/` (usage, SSH, bundled software,
+  building, on-device testing) and a settings reference.
+
+### Fixed
+- `fieldkit` is now on the shell's PATH (`bin/fieldkit`), so the
+  `fieldkit --ssh-start` the README describes works.
+
 ## [0.1.0] - 2026-12-04
 
 First public release. Tested with the desktop build (macOS and Linux) and in

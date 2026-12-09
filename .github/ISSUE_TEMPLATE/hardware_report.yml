@@ -27,7 +27,9 @@ body:
         - label: Every preset runs; Find hosts saves hosts
         - label: Bad target list and over-/22 subnet are refused
         - label: SSH key login on 1337 works, password refused, transcript saved
-        - label: No nmap or dropbear left running after exit
+        - label: SSH after exit "stays on" keeps SSH up while a game runs, and the setting is saved
+        - label: fieldkit --run over SSH asks first, runs and logs; SSH turns itself off after stop_after_idle
+        - label: No nmap or dropbear left running after exit (with keep_running = no)
   - type: textarea
     id: notes
     attributes:

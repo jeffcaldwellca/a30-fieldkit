@@ -5,9 +5,10 @@
 #include "netinfo.h"
 #include "presets.h"
 #include "gfx.h"
+#include "tor.h"
 
 typedef enum { UI_LIST, UI_PICK_LIST, UI_PICK_TARGET, UI_CONFIRM, UI_RUNNING, UI_DONE, UI_SET_TIME, UI_MESSAGE,
-               UI_LOGS, UI_LOG_VIEW, UI_HELP } ui_screen;
+               UI_LOGS, UI_LOG_VIEW, UI_HELP, UI_REMOTE } ui_screen;
 typedef struct ui_presets ui_presets;
 
 ui_presets *uip_new(fk_config *cfg, preset *p, int n);
@@ -57,4 +58,6 @@ const char *uip_targets_desc(ui_presets *u);
 int uip_save_found(ui_presets *u);
 void uip_set_netinfo_for_test(ui_presets *u, const netinfo *ni);
 const netinfo *uip_netinfo(ui_presets *u);
+/* Tests and --fake-tor-ready: use st instead of the real Tor state (NULL: the real one again). */
+void uip_set_tor_state_for_test(ui_presets *u, const tor_state *st);
 #endif

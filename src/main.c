@@ -10,6 +10,7 @@
 #include "sshd.h"
 #include "sysinfo.h"
 #include "timesrc.h"
+#include "tor.h"
 #include "ui_presets.h"
 #include "term.h"
 #include "transcript.h"
@@ -52,6 +53,7 @@ typedef struct {
     int dirty;
     sysinfo si; long si_at;
     long last_second;
+    tor_state fake_tor; int fake_tor_on;   /* debug: --fake-tor-ready */
 } app;
 
 static long now_ms(void) {
@@ -212,8 +214,12 @@ static void draw_status(app *a) {
         int conns = sshd_connections_cached();
         if (conns) snprintf(ssh, sizeof ssh, "SSH %d (%d)", a->cfg.ssh_port, conns);
         else snprintf(ssh, sizeof ssh, "SSH %d", a->cfg.ssh_port);
-        draw_text_left_of(c, r, ssh, FK_ACCENT);
+        r = draw_text_left_of(c, r, ssh, FK_ACCENT) - 8;
     }
+    /* TOR: accent when reachable, dim while connecting, red if it stopped with a note. */
+    const tor_state *ts = a->fake_tor_on ? &a->fake_tor : tor_state_cached(&a->cfg);
+    if (ts->running || ts->note[0])
+        draw_text_left_of(c, r, "TOR", ts->ready ? FK_ACCENT : ts->running ? FK_DIM : FK_ERR);
 }
 
 static void draw_term_mode(app *a) {
@@ -364,10 +370,12 @@ static void usage(FILE *f) {
                "       fieldkit --run ID [--target VALUE] [--yes]\n"
                "                                              run a preset; asks first unless --yes\n"
                "       fieldkit --save-found                  last Find hosts results -> targets/found-<subnet>.txt\n"
-               "       fieldkit --status                      SSH: on or off, who is connected\n"
+               "       fieldkit --status                      SSH and remote access: on or off, who is connected\n"
                "       fieldkit --ssh-start | --ssh-stop\n"
+               "       fieldkit --tor-start | --tor-stop      remote access over Tor (--status shows the address)\n"
                "       fieldkit --probe | --version | --help\n"
-               "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT] [--presets] [--press a,b,...]\n");
+               "       debug: [--screenshot FILE.bmp --after MS] [--type TEXT] [--presets] [--press a,b,...]\n"
+               "              [--fake-tor-ready ONION]\n");
 }
 
 int main(int argc, char **argv) {
@@ -387,7 +395,8 @@ int main(int argc, char **argv) {
     config_defaults(&a->cfg, is_device);
     exe_dir(a->cfg.app_dir, sizeof a->cfg.app_dir);
     int probe = 0, logshell = 0, ssh_cmd = 0, after = 1500, list = 0, status = 0, save_found = 0, watch = 0, yes = 0;
-    const char *run_id = NULL, *run_target = NULL;
+    int tor_cmd = 0;
+    const char *run_id = NULL, *run_target = NULL, *fake_onion = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--app-dir") && i + 1 < argc) snprintf(a->cfg.app_dir, sizeof a->cfg.app_dir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--probe")) probe = 1;
@@ -395,6 +404,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ssh-start")) ssh_cmd = 1;
         else if (!strcmp(argv[i], "--ssh-stop")) ssh_cmd = 2;
         else if (!strcmp(argv[i], "--ssh-watch")) watch = 1;
+        else if (!strcmp(argv[i], "--tor-start")) tor_cmd = 1;
+        else if (!strcmp(argv[i], "--tor-stop")) tor_cmd = 2;
         else if (!strcmp(argv[i], "--list")) list = 1;
         else if (!strcmp(argv[i], "--run") && i + 1 < argc) run_id = argv[++i];
         else if (!strcmp(argv[i], "--target") && i + 1 < argc) run_target = argv[++i];
@@ -408,6 +419,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--type") && i + 1 < argc) snprintf(a->demo_type, sizeof a->demo_type, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--press") && i + 1 < argc) snprintf(a->press, sizeof a->press, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--presets")) a->mode = MODE_PRESETS;
+        else if (!strcmp(argv[i], "--fake-tor-ready") && i + 1 < argc) fake_onion = argv[++i];
         else { usage(stderr); return 2; }
     }
     char path[700], err[256] = "";
@@ -430,6 +442,26 @@ int main(int argc, char **argv) {
         printf("SSH running on port %d\n", a->cfg.ssh_port);
         return 0;
     }
+    if (tor_cmd == 2) { remote_stop(); return 0; }
+    if (tor_cmd == 1) {
+        fk_setup_env(&a->cfg);
+        timesrc_init(a->cfg.is_device);
+        if (a->cfg.is_device) timesrc_load_shared();   /* remote_start syncs the clock if it isn't */
+        if (remote_start(&a->cfg, err, sizeof err)) { fprintf(stderr, "fieldkit: %s\n", err); return 1; }
+        printf("Remote access starting. fieldkit --status shows the address when ready.\n");
+        return 0;
+    }
+    if (fake_onion) {
+        memset(&a->fake_tor, 0, sizeof a->fake_tor);
+        if (tor_onion_valid(fake_onion, a->fake_tor.onion, sizeof a->fake_tor.onion)) {
+            fprintf(stderr, "fieldkit: --fake-tor-ready needs a valid .onion address\n");
+            return 2;
+        }
+        a->fake_tor.running = a->fake_tor.ready = 1;
+        a->fake_tor.pct = 100;
+        snprintf(a->fake_tor.step, sizeof a->fake_tor.step, "Done");
+        a->fake_tor_on = 1;
+    }
 
     signal(SIGPIPE, SIG_IGN);
     install_quit_handlers();
@@ -448,7 +480,11 @@ int main(int argc, char **argv) {
         snprintf(m, sizeof m, "presets.conf: %s", err);
         uip_show_message(a->ui, m);
     }
+    if (a->fake_tor_on) uip_set_tor_state_for_test(a->ui, &a->fake_tor);
     start_shell(a);
+    /* [tor] start_with_app: problems show on the connect screen and status bar, not as a dialog. */
+    if (a->cfg.is_device && a->cfg.tor_start_with_app && !tor_running() && remote_start(&a->cfg, err, sizeof err))
+        tor_set_note(err);
     long start = now_ms();
     if (a->screenshot[0]) a->screenshot_at = start + after;
     if (a->demo_type[0]) a->demo_at = start + 400;

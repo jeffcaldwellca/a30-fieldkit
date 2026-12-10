@@ -24,6 +24,7 @@ typedef struct fk_config {
     int ssh_keep_running;
     int ssh_stop_after_idle;   /* minutes with nobody connected; 0 = never */
     int screen_off_after;      /* minutes idle before the screen goes dark; 0 = never */
+    int tor_start_with_app;    /* [tor] start_with_app: remote access starts with the app */
     char ntp_server[128];
     char shell[256];
     char quick[FK_MAX_QUICK][128];

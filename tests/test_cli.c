@@ -163,6 +163,17 @@ TEST(cli_status_desktop) {
     teardown();
 }
 
+TEST(cli_status_mentions_tor) {
+    setup();
+    T_EQ_INT(fk("--status"), 0);
+    T_CONTAINS(out, "Remote (Tor): off\n");
+    T_EQ_INT(fk("--help"), 0);
+    T_CONTAINS(out, "--tor-start");
+    T_CONTAINS(out, "--tor-stop");
+    T_CONTAINS(out, "--fake-tor-ready");
+    teardown();
+}
+
 TEST(cli_output_has_no_terminal_controls) {
     setup();
     T_EQ_INT(fk("--run hostile --yes"), 0);

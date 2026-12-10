@@ -176,3 +176,16 @@ TEST(config_screen_off_after) {
     T_ASSERT(config_load(&c, p, err, sizeof err) != 0);
     unlink(p);
 }
+
+TEST(config_tor_start_with_app) {
+    char p[64]; fk_config c; char err[128] = "";
+    config_defaults(&c, 1);
+    T_EQ_INT(c.tor_start_with_app, 0);
+    write_tmp(p, "[tor]\nstart_with_app = yes\n");
+    T_EQ_INT(config_load(&c, p, err, sizeof err), 0);
+    unlink(p);
+    T_EQ_INT(c.tor_start_with_app, 1);
+    write_tmp(p, "[tor]\nstart_with_app = maybe\n");
+    T_ASSERT(config_load(&c, p, err, sizeof err) != 0);
+    unlink(p);
+}

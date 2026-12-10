@@ -4,6 +4,7 @@
 #include "scope.h"
 #include "sshd.h"
 #include "timesrc.h"
+#include "tor.h"
 #include "ui_presets.h"
 #include <poll.h>
 #include <signal.h>
@@ -210,9 +211,13 @@ int cli_save_found(fk_config *cfg) {
 int cli_status(const fk_config *cfg) {
     if (sshd_running()) {
         char ips[8][48];
-        int nip = 0, n = sshd_connections(ips, 8, &nip);
+        int nip = 0, n = sshd_connections(ips, 8, &nip), tor_on = tor_running();
         printf("SSH: on, port %d, %d connected", cfg->ssh_port, n);
-        for (int i = 0; i < nip; i++) printf("%s%s", i ? ", " : " (", ips[i]);
+        for (int i = 0; i < nip; i++) {
+            char who[48];
+            tor_client_label(ips[i], tor_on, who, sizeof who);
+            printf("%s%s", i ? ", " : " (", who);
+        }
         printf("%s\n", nip ? ")" : "");
         netinfo ni;
         char ip[20] = "<device ip>";
@@ -228,5 +233,20 @@ int cli_status(const fk_config *cfg) {
         printf("  turns itself off after %d min with nobody connected\n", cfg->ssh_stop_after_idle);
     else
         printf("  never turns itself off ([ssh] stop_after_idle = 0)\n");
+    tor_state st;
+    tor_state_read(cfg, &st);
+    if (!st.running) printf("Remote (Tor): off\n");
+    else if (!st.ready) {
+        printf("Remote (Tor): connecting %d%% (", st.pct);
+        put_safe(stdout, st.step[0] ? st.step : "starting");
+        printf(")\n");
+        if (st.pct < 100 && st.elapsed_s >= 180)
+            printf("  still trying after %ld min: Tor may be blocked on this network\n", st.elapsed_s / 60);
+    } else {
+        printf("Remote (Tor): on\n  address: %s\n", st.onion);
+        printf("  connect with: ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:9050 %%h %%p' -p %d root@%s\n",
+               cfg->ssh_port, st.onion);
+    }
+    if (st.note[0]) { printf("  "); put_safe(stdout, st.note); putchar('\n'); }
     return 0;
 }

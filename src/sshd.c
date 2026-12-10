@@ -322,8 +322,8 @@ int sshd_idle_expired(long now, long *idle_since, int connections, int minutes) 
     return now - *idle_since >= (long)minutes * 60;
 }
 
-/* Seconds that keep counting while the device sleeps (a long sleep counts as idle). */
-static long boot_seconds(void) {
+/* Keeps counting while the device sleeps (a long sleep counts as idle). */
+long fk_boot_seconds(void) {
     struct timespec ts;
 #ifdef CLOCK_BOOTTIME
     if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0) return ts.tv_sec;
@@ -334,11 +334,11 @@ static long boot_seconds(void) {
 
 int sshd_watch_main(const fk_config *cfg) {
     if (cfg->ssh_stop_after_idle <= 0 && !tor_marked(TOR_MARK_WANTED)) return 0;
-    long since = boot_seconds();
+    long since = fk_boot_seconds();
     while (sshd_running()) {
-        tor_supervise_tick(cfg, boot_seconds());
+        tor_supervise_tick(cfg, fk_boot_seconds());
         if (cfg->ssh_stop_after_idle > 0 &&
-            sshd_idle_expired(boot_seconds(), &since, sshd_connections(NULL, 0, NULL), cfg->ssh_stop_after_idle)) {
+            sshd_idle_expired(fk_boot_seconds(), &since, sshd_connections(NULL, 0, NULL), cfg->ssh_stop_after_idle)) {
             sshd_stop();
             char note[300];
             if (fk_state_path(IDLE_STOP_FILE, note, sizeof note) == 0) {
@@ -358,6 +358,11 @@ int sshd_watch_main(const fk_config *cfg) {
         }
         sleep(5);   /* short enough to see most one-off "ssh a30 cmd" sessions */
     }
+    /* dropbear went away without sshd_stop (killed, crashed): Tor follows SSH, and
+     * SSH started by hand later must count as the user's. */
+    tor_mark(TOR_MARK_WANTED, 0);
+    tor_stop();
+    tor_mark(TOR_MARK_STARTED_SSH, 0);
     return 0;
 }
 

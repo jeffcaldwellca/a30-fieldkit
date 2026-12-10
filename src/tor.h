@@ -26,8 +26,9 @@ int tor_onion_valid(const char *text, char *out, size_t n);
 /* "via Tor" for loopback clients while Tor is on, else ip. */
 void tor_client_label(const char *ip, int tor_on, char *out, size_t n);
 /* 1: attempt a restart now (updates *last_try_s); -1: gave up (5 fails); 0: wait.
- * The caller bumps *fails on a restart that doesn't yield a running Tor and resets
- * it to 0 once Tor reaches done. */
+ * The caller (tor_supervise_tick) bumps *fails on every restart attempt and resets it
+ * to 0 once the log shows Tor reached 100%, so a Tor that keeps dying before it
+ * connects is given up on too. */
 int tor_restart_due(long now_s, long *last_try_s, int *fails);
 /* Copies the onion keys and *.auth client files from <app_dir>/tor/ into hs_dir (0700,
  * files 0600), refusing symlinks. 0 even when the card has no keys. */
@@ -62,7 +63,7 @@ typedef struct {
     int running, ready, pct, clock_skew;
     char onion[64];   /* validated address, or "" */
     char step[96];
-    long started_s;   /* wall-clock time the pid file was written; 0 if not running */
+    long elapsed_s;   /* seconds since the last successful start (boot clock); 0 if unknown */
     char note[200];
 } tor_state;
 /* ready = running && bootstrapped && onion[0]. The first time it sees ready, it
@@ -72,11 +73,17 @@ void tor_state_read(const fk_config *cfg, tor_state *st);
 const tor_state *tor_state_cached(const fk_config *cfg);
 /* Keeps Tor up while TOR_MARK_WANTED is set: restarts it at most once a minute and,
  * after 5 failed tries in a row, leaves a note and clears the mark. While Tor runs,
- * copies new onion keys back to the SD card. now_s: a monotonic clock in seconds. */
+ * copies new onion keys back to the SD card. now_s: fk_boot_seconds().
+ * Only the --ssh-watch process calls this: it is the one restart supervisor (it runs
+ * whenever remote access is on). The app only reads tor_state_cached(). The attempt
+ * count lives in the runtime folder, under the start lock, and remote_start resets it. */
 void tor_supervise_tick(const fk_config *cfg, long now_s);
+/* Failed restart tries in a row, as stored in the runtime folder (tests, --status). */
+int tor_restart_fails(void);
 
-/* Turns remote access on: marks it wanted, starts SSH if needed (remembering that it
- * did), syncs the clock if unset, then starts Tor. 0 on success, else err is set. */
+/* Turns remote access on: resets the restart count, marks it wanted, starts SSH if
+ * needed (remembering that it did), syncs the clock if unset, then starts Tor. 0 on
+ * success, else err is set. */
 int remote_start(const fk_config *cfg, char *err, size_t n);
 /* Stops Tor, and SSH too if remote_start is what started it. */
 void remote_stop(void);

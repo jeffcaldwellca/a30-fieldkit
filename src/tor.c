@@ -357,17 +357,39 @@ static int lock_start(const tor_paths *p) {
     return lk;
 }
 
+/* Small private files in <stage>/tor, written whole (unlink + O_EXCL). */
+static void put_state(const tor_paths *p, const char *name, const char *text) {
+    char path[340];
+    snprintf(path, sizeof path, "%s/%s", p->dir, name);
+    unlink(path);
+    if (!text) return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    size_t len = strlen(text);
+    if (write(fd, text, len) != (ssize_t)len) { close(fd); unlink(path); return; }
+    close(fd);
+}
+
+static char *get_state(const tor_paths *p, const char *name) {
+    char path[340];
+    snprintf(path, sizeof path, "%s/%s", p->dir, name);
+    return read_private_file(path);
+}
+
+#define START_FILE "started"          /* fk_boot_seconds() at the last successful start */
+#define RESTART_FILE "restart-state"  /* "<last try> <fails>", boot seconds */
+
 /* Everything tor_start does once it holds the start lock. */
-static int start_locked(const fk_config *cfg, const tor_paths *p, int only_if_wanted, char *err, size_t n) {
+static int start_locked(const fk_config *cfg, const tor_paths *p, char *err, size_t n) {
+    if (!cfg->is_device) { snprintf(err, n, "Tor runs on the device only"); return -1; }
     if (tor_pid(p)) return 0;   /* someone else started it while we waited */
-    /* A restart must not undo a stop that happened while it waited for the lock. */
-    if (only_if_wanted && !tor_marked(TOR_MARK_WANTED)) { snprintf(err, n, "Remote access was turned off"); return -1; }
     if (sshd_private_dir(cache_root(), err, n) || sshd_private_dir(p->data, err, n)) return -1;
     if (tor_stage_onion(cfg->app_dir, p->hs, err, n)) return -1;
     if (tor_write_torrc(p, cfg->ssh_port, err, n)) return -1;
     /* An earlier run's "Bootstrapped 100%" must never read as ready. */
     if (unlink(p->log) && errno != ENOENT) { snprintf(err, n, "Cannot clear the old Tor log %s", p->log); return -1; }
     unlink(p->pid);
+    put_state(p, START_FILE, NULL);
     char exe[700], torrc[320];
     snprintf(exe, sizeof exe, "%s/bin/tor", cfg->app_dir);
     snprintf(torrc, sizeof torrc, "%s", p->torrc);
@@ -376,32 +398,42 @@ static int start_locked(const fk_config *cfg, const tor_paths *p, int only_if_wa
     int rc = run_detached_wait(argv);
     if (rc) { snprintf(err, n, "Tor failed to start (exit %d); see %s", rc, p->log); return -1; }
     for (int i = 0; i < 20; i++) {
-        if (tor_pid(p)) return 0;
+        if (tor_pid(p)) {
+            char v[32];
+            snprintf(v, sizeof v, "%ld\n", fk_boot_seconds());
+            put_state(p, START_FILE, v);
+            return 0;
+        }
         usleep(100000);
     }
     snprintf(err, n, "Tor did not start; see %s", p->log);
     return -1;
 }
 
-static int start_tor(const fk_config *cfg, int only_if_wanted, char *err, size_t n) {
-    if (!cfg->is_device) { snprintf(err, n, "Tor runs on the device only"); return -1; }
-    tor_paths p;
+/* Picks the paths, makes sure the private folders exist and takes the start lock.
+ * The locked fd, or -1 with err set. */
+static int prepare_and_lock(tor_paths *p, char *err, size_t n) {
     char root[256];
     if (sshd_pick_stage_root(root, sizeof root)) {
         snprintf(err, n, "No safe place for Tor's files (/run, /var/run or /dev must be root-owned and not group/world-writable)");
         return -1;
     }
-    tor_paths_for(root, cache_root(), &p);
-    if (tor_pid(&p)) return 0;
-    if (sshd_private_dir(root, err, n) || sshd_private_dir(p.dir, err, n)) return -1;
-    int lk = lock_start(&p);
-    if (lk < 0) { snprintf(err, n, "Cannot lock %s/start.lock", p.dir); return -1; }
-    int rc = start_locked(cfg, &p, only_if_wanted, err, n);
+    tor_paths_for(root, cache_root(), p);
+    if (sshd_private_dir(root, err, n) || sshd_private_dir(p->dir, err, n)) return -1;
+    int lk = lock_start(p);
+    if (lk < 0) snprintf(err, n, "Cannot lock %s/start.lock", p->dir);
+    return lk;
+}
+
+int tor_start(const fk_config *cfg, char *err, size_t n) {
+    if (!cfg->is_device) { snprintf(err, n, "Tor runs on the device only"); return -1; }
+    tor_paths p;
+    int lk = prepare_and_lock(&p, err, n);
+    if (lk < 0) return -1;
+    int rc = start_locked(cfg, &p, err, n);
     close(lk);
     return rc;
 }
-
-int tor_start(const fk_config *cfg, char *err, size_t n) { return start_tor(cfg, 0, err, n); }
 
 void tor_stop(void) {
     tor_paths p;
@@ -416,6 +448,7 @@ void tor_stop(void) {
         /* Give it a moment to let go of its data directory, so a quick restart works. */
         for (int i = 0; i < 20 && tor_pid_is_tor(pid); i++) usleep(100000);
     }
+    put_state(&p, START_FILE, NULL);
     if (lk >= 0) close(lk);
 }
 
@@ -451,10 +484,14 @@ void tor_state_read(const fk_config *cfg, tor_state *st) {
     tor_note(st->note, sizeof st->note);
     tor_paths p;
     if (current_paths(&p)) return;
-    pid_t pid = tor_pid(&p);
-    st->running = pid > 0;
-    struct stat ps;
-    if (st->running && lstat(p.pid, &ps) == 0) st->started_s = (long)ps.st_mtime;
+    st->running = tor_pid(&p) > 0;
+    char *started = get_state(&p, START_FILE);
+    if (started) {
+        char *end;
+        long t0 = strtol(started, &end, 10), now = fk_boot_seconds();
+        if (end != started && t0 >= 0 && t0 <= now) st->elapsed_s = now - t0;
+        free(started);
+    }
     tor_progress g;
     read_progress(p.log, &g);
     st->pct = g.pct;
@@ -488,40 +525,81 @@ const tor_state *tor_state_cached(const fk_config *cfg) {
 
 #define TOR_GAVE_UP "Tor stopped and couldn't be restarted after 5 tries. Choose Remote (Tor) to start it again."
 
+/* Restart bookkeeping, shared by every process through the runtime folder. Only
+ * read or written under the start lock. */
+static void restart_load(const tor_paths *p, long *last_try, int *fails) {
+    *last_try = -1000000;
+    *fails = 0;
+    char *v = get_state(p, RESTART_FILE);
+    if (!v) return;
+    long t;
+    int f;
+    if (sscanf(v, "%ld %d", &t, &f) == 2 && f >= 0) { *last_try = t; *fails = f; }
+    free(v);
+}
+
+static void restart_save(const tor_paths *p, long last_try, int fails) {
+    char v[64];
+    snprintf(v, sizeof v, "%ld %d\n", last_try, fails);
+    put_state(p, RESTART_FILE, v);
+}
+
+int tor_restart_fails(void) {
+    tor_paths p;
+    long t;
+    int f;
+    if (current_paths(&p)) return 0;
+    restart_load(&p, &t, &f);
+    return f;
+}
+
+/* remote_start: a fresh start gets a fresh count, whoever kept the old one. */
+static void restart_reset(void) {
+    tor_paths p;
+    struct stat st;
+    if (current_paths(&p) || lstat(p.dir, &st)) return;   /* nothing recorded yet */
+    int lk = lock_start(&p);
+    put_state(&p, RESTART_FILE, NULL);
+    if (lk >= 0) close(lk);
+}
+
 void tor_supervise_tick(const fk_config *cfg, long now_s) {
-    /* Per process: the app and the watcher each keep their own count. A try counts as
-     * failed until Tor reaches 100%, so a Tor that keeps dying while connecting is
-     * given up on too. */
-    static long last_try = -1000000;
-    static int fails;
     tor_paths p;
     if (current_paths(&p)) return;
+    int running = tor_pid(&p) > 0;
+    if (running) tor_save_onion(p.hs, cfg->app_dir);
+    else if (!tor_marked(TOR_MARK_WANTED)) return;
+    char err[300];
+    int lk = prepare_and_lock(&p, err, sizeof err);
+    if (lk < 0) return;
+    long last_try;
+    int fails;
+    restart_load(&p, &last_try, &fails);
     if (tor_pid(&p)) {
-        tor_save_onion(p.hs, cfg->app_dir);
+        /* A try only counts as good once Tor reaches 100%. */
         if (fails) {
             tor_progress g;
             read_progress(p.log, &g);
-            if (g.done) fails = 0;
+            if (g.done) restart_save(&p, last_try, 0);
         }
-        return;
+    } else if (tor_marked(TOR_MARK_WANTED)) {   /* re-checked under the lock: a stop wins */
+        int due = tor_restart_due(now_s, &last_try, &fails);
+        if (due < 0) {
+            tor_set_note(TOR_GAVE_UP);
+            tor_mark(TOR_MARK_WANTED, 0);
+            put_state(&p, RESTART_FILE, NULL);
+        } else if (due > 0) {
+            restart_save(&p, last_try, fails + 1);
+            start_locked(cfg, &p, err, sizeof err);
+        }
     }
-    if (!tor_marked(TOR_MARK_WANTED)) return;
-    int due = tor_restart_due(now_s, &last_try, &fails);
-    if (due < 0) {
-        tor_set_note(TOR_GAVE_UP);
-        tor_mark(TOR_MARK_WANTED, 0);
-        fails = 0;
-        return;
-    }
-    if (due == 0) return;
-    char err[300];
-    fails++;
-    start_tor(cfg, 1, err, sizeof err);
+    close(lk);
 }
 
 /* ---- remote access on/off ---- */
 
 int remote_start(const fk_config *cfg, char *err, size_t n) {
+    restart_reset();
     tor_set_note(NULL);
     tor_mark(TOR_MARK_WANTED, 1);
     int ours = !sshd_running();

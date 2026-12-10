@@ -424,3 +424,50 @@ TEST(tor_supervise_gives_up_after_5) {
     T_EQ_STR(out, "Tor stopped and couldn't be restarted after 5 tries. Choose Remote (Tor) to start it again.");
     seams_off(stage);
 }
+
+TEST(tor_restart_counts_shared_and_reset_by_remote_start) {
+    char stage[64], cache[128], err[200];
+    seams_on(stage, cache);
+    fk_config c; config_defaults(&c, 0);   /* desktop: every tor_start fails */
+    long t = 7000000;
+    tor_mark(TOR_MARK_WANTED, 1);
+    tor_supervise_tick(&c, t);
+    tor_supervise_tick(&c, t + 60);
+    tor_supervise_tick(&c, t + 120);
+    T_EQ_INT(tor_restart_fails(), 3);      /* read back from the stage root, not a static */
+    T_ASSERT(remote_start(&c, err, sizeof err) != 0);   /* desktop: SSH refuses, counts still reset */
+    T_EQ_INT(tor_restart_fails(), 0);
+    tor_mark(TOR_MARK_WANTED, 1);
+    tor_supervise_tick(&c, t + 130);       /* due at once: last try was reset too */
+    T_EQ_INT(tor_restart_fails(), 1);
+    long more[] = {190, 250, 310, 370};
+    for (size_t i = 0; i < 4; i++) tor_supervise_tick(&c, t + more[i]);
+    T_EQ_INT(tor_restart_fails(), 5);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 1);   /* a full five tries after the restart */
+    tor_supervise_tick(&c, t + 380);
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_restart_fails(), 0);
+    seams_off(stage);
+}
+
+TEST(tor_state_elapsed_from_boot_clock) {
+    char stage[64], cache[128], v[64], p[300];
+    seams_on(stage, cache);
+    fk_config c; config_defaults(&c, 0);
+    tor_state st;
+    tor_state_read(&c, &st);
+    T_EQ_INT(st.elapsed_s, 0);             /* never started */
+    snprintf(v, sizeof v, "%ld\n", fk_boot_seconds() - 120);
+    tput(stage, "tor/started", v);
+    snprintf(p, sizeof p, "%s/tor/started", stage); chmod(p, 0600);
+    tor_state_read(&c, &st);
+    T_ASSERT(st.elapsed_s >= 120 && st.elapsed_s <= 125);
+    snprintf(v, sizeof v, "%ld\n", fk_boot_seconds() + 1000);
+    tput(stage, "tor/started", v); chmod(p, 0600);
+    tor_state_read(&c, &st);
+    T_EQ_INT(st.elapsed_s, 0);             /* from a later boot / nonsense */
+    tput(stage, "tor/started", "garbage"); chmod(p, 0600);
+    tor_state_read(&c, &st);
+    T_EQ_INT(st.elapsed_s, 0);
+    seams_off(stage);
+}

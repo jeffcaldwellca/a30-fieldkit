@@ -517,3 +517,20 @@ TEST(ssh_stage_root_seam) {
     if (sshd_pick_stage_root(out, sizeof out) == 0) T_ASSERT(strcmp(out, stage) != 0);
     rmrf(stage);
 }
+
+TEST(ssh_watch_end_clears_tor_markers) {
+    char stage[64];
+    mktmp(stage);
+    sshd_stage_root_for_test(stage);
+    tor_cache_root_for_test(stage);
+    tor_mark(TOR_MARK_WANTED, 1);
+    tor_mark(TOR_MARK_STARTED_SSH, 1);
+    fk_config c; config_defaults(&c, 0);
+    c.ssh_stop_after_idle = 0;             /* the watcher runs only for Tor */
+    T_EQ_INT(sshd_watch_main(&c), 0);      /* dropbear isn't running: the loop ends at once */
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_marked(TOR_MARK_STARTED_SSH), 0);
+    sshd_stage_root_for_test(NULL);
+    tor_cache_root_for_test(NULL);
+    rmrf(stage);
+}

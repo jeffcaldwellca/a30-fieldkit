@@ -21,6 +21,11 @@ shell as the on-device terminal.
 - `fieldkit --status` shows whether SSH is on, how many clients are connected
   and their addresses. The SSH item in Presets also shows the count.
 
+## From anywhere
+
+To reach SSH from outside this network, without port forwarding or an account,
+use Tor. See [REMOTE.md](REMOTE.md).
+
 ## Keeping SSH running after you leave the app
 
 By default, the server stops when you leave Field Kit. To keep it running, for

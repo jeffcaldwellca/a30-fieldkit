@@ -21,6 +21,8 @@ Field Kit is one app with two modes:
     `git`) with an on-screen keyboard driven by the A30's buttons;
   - key-only SSH from a laptop or phone, which can keep running while you play a
     game;
+  - remote access over Tor, so you can SSH in from anywhere with no account or
+    port forwarding;
   - a full Alpine Linux, with `apk`, one command away.
 - **Presets:** one-button network checks against the network you're on, or
   against a target list you wrote in advance. Each one shows the exact command
@@ -46,6 +48,9 @@ test. Network scanning without authorisation is illegal in many places.
 Field Kit keeps scans small by default: nothing larger than a /22 unless you
 write the range into a target list. It also records everything it runs. You're
 still responsible for how you use it.
+
+Remote access over Tor connects out from the network you're on, and relays can
+see that network's public IP. Check your rules of engagement allow it first.
 
 ## Install
 
@@ -76,6 +81,9 @@ still responsible for how you use it.
   1. Put your public key in `App/FieldKit/ssh/authorized_keys`.
   2. Choose **SSH: off** in Presets to start it.
   3. Connect with `ssh -p 1337 root@<device ip>`.
+- **SSH from anywhere:** choose **Remote (Tor)** in Presets, then see
+  [docs/REMOTE.md](docs/REMOTE.md).
+- **Screen off:** choose **Screen off** in Presets. Any button wakes it.
 - **From a shell:** `fieldkit --list`, `fieldkit --run findhosts`,
   `fieldkit --status`.
 
@@ -85,6 +93,7 @@ still responsible for how you use it.
 |---|---|
 | [Using Field Kit](docs/USAGE.md) | controls, presets and target lists, running checks from a shell, logs, the clock, settings |
 | [SSH](docs/SSH.md) | setup, keeping SSH running while you play, auto-off, what spruceOS does during games |
+| [Remote access over Tor](docs/REMOTE.md) | turning it on, laptop and phone setup, client authorization, what it costs |
 | [Software on the device](docs/SOFTWARE.md) | bundled tools, Alpine Linux with `apk` |
 | [Building and testing](docs/BUILDING.md) | build, tests, the desktop build, how the device build is laid out |
 | [Testing on a real A30](docs/TESTING-ON-DEVICE.md) | the hardware checklist |
@@ -122,6 +131,8 @@ licence. Each release includes the corresponding source.
   (MIT) for the QR code of the Tor address.
 - The [Spleen](https://github.com/fcambus/spleen) font by Frederic Cambus
   (BSD 2-Clause).
+- [Tor](https://www.torproject.org/) (BSD 3-Clause) for remote access, bundled
+  from Alpine's `tor` package.
 - [spruceOS](https://github.com/spruceUI/spruceOS), whose source documents the
   A30's buttons, display and app format.
 - [Alpine Linux](https://alpinelinux.org/), whose packages provide nmap, curl,

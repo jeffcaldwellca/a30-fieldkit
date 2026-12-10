@@ -20,6 +20,13 @@ Field Kit starts Tor with an onion service that points at the SSH server
 Nothing else on the device is reachable this way. You still need your key in
 `App/FieldKit/ssh/authorized_keys`: see [SSH.md](SSH.md).
 
+Field Kit turns on the A30's loopback interface (`lo`, `127.0.0.1`), which
+spruceOS leaves off. Tor can't reach the SSH server without it. It stays on
+until the next reboot.
+
+Tor runs as root, like the rest of Field Kit. Tor's seccomp sandbox isn't
+available on the A30's 3.4 kernel, so it runs without one.
+
 On the A30, Tor bootstrapped in about 21 seconds and used about 23 MB of memory.
 
 ## Turn it on
@@ -34,9 +41,10 @@ On the A30, Tor bootstrapped in about 21 seconds and used about 23 MB of memory.
   `fieldkit --tor-stop` turns it off again.
 
 The Presets item reads **Remote (Tor): connecting 40%** while Tor starts, and
-**Remote (Tor): on** when the address is ready. The status bar shows **TOR**:
-dim while connecting, light blue when reachable and red if it stopped with a
-note.
+**Remote (Tor): on** when the address is ready. If Tor stopped and Field Kit is
+about to restart it, it reads **Remote (Tor): restarting**: remote access is
+still on. The status bar shows **TOR**: dim while connecting or restarting,
+light blue when reachable and red if it stopped with a note.
 
 If the clock was never set, Field Kit syncs it first. Tor needs the right time
 (see [What it costs](#what-it-costs)).
@@ -128,6 +136,10 @@ Each key is 52 characters. Then:
 Keep `client.pem` and the private key secret. Delete the `.auth` file and restart
 to remove a client.
 
+If a `.auth` file isn't exactly `descriptor:x25519:` and a 52-character key,
+remote access doesn't start and says which file is wrong. Tor would skip such a
+file, and with no valid file left it would let everyone through.
+
 The key-pair steps above were checked on a Mac: the keys come out 52 characters
 long, and the public key matches the private one. They haven't been tried against
 a real Tor client and service yet.
@@ -169,7 +181,9 @@ a real Tor client and service yet.
 
 - The address and its secret key are saved on the SD card in
   `App/FieldKit/tor/onion/`, so the address is the same after a reboot.
-- To get a new address, delete that folder and turn remote access on again.
+- To get a new address, turn remote access off, delete that folder, then turn
+  remote access on again. While it's on, Field Kit saves the keys back to the
+  card every few seconds.
 - The key file, `hs_ed25519_secret_key`, lets anyone who has a copy pretend to be
   your address. Keep the card safe, and don't post the folder. If you copy back
   just that file from a backup, Field Kit uses it and the address comes back.

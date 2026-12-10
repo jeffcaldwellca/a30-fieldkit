@@ -4,8 +4,9 @@ Field Kit can make SSH reachable as a Tor onion service. This folder holds the
 files that keep it the same from one run to the next.
 
 onion/               Created by Field Kit after the first run. It holds the
-                     address (hostname) and the secret key for it. Delete this
-                     folder to get a new address.
+                     address (hostname) and the secret key for it. To get a new
+                     address: turn remote access off, delete this folder, then
+                     turn remote access on again.
 authorized_clients/  Optional. Put one <name>.auth file per client here to
                      limit who can connect over Tor.
 

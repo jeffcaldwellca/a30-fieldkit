@@ -118,8 +118,8 @@ scope.
 
 Field Kit is released under the [MIT Licence](LICENSE).
 
-The device build bundles third-party programs under their own licences: busybox
-and rsync under the GPL, nmap under the NPSL, and others. Every build includes
+The device build bundles third-party programs under their own licences: busybox,
+rsync and tor under the GPL, nmap under the NPSL, and others. Every build includes
 `App/FieldKit/THIRD_PARTY.txt`, which lists each package, its version and its
 licence. Each release includes the corresponding source.
 
@@ -131,8 +131,8 @@ licence. Each release includes the corresponding source.
   (MIT) for the QR code of the Tor address.
 - The [Spleen](https://github.com/fcambus/spleen) font by Frederic Cambus
   (BSD 2-Clause).
-- [Tor](https://www.torproject.org/) (BSD 3-Clause) for remote access, bundled
-  from Alpine's `tor` package.
+- [Tor](https://www.torproject.org/) for remote access, bundled from Alpine's
+  `tor` package (BSD-3-Clause AND GPL-3.0-only).
 - [spruceOS](https://github.com/spruceUI/spruceOS), whose source documents the
   A30's buttons, display and app format.
 - [Alpine Linux](https://alpinelinux.org/), whose packages provide nmap, curl,

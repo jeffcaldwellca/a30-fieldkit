@@ -1,6 +1,7 @@
 #ifndef FK_TOR_H
 #define FK_TOR_H
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include "config.h"
 
@@ -18,11 +19,15 @@ int tor_write_torrc(const tor_paths *p, int port, char *err, size_t n);
 
 typedef struct { int pct; char step[96]; int done; int clock_skew; } tor_progress;
 /* Last complete "Bootstrapped N% (tag): Summary" line wins. NULL/empty/partial text
- * gives zeros. clock_skew is set if any line mentions "clock skew" (any case). */
+ * gives zeros. clock_skew is set if any line mentions "clock skew", "our clock is" or
+ * "check your time" (any case). */
 void tor_parse_log(const char *text, tor_progress *out);
 /* First line of text must be exactly 56 chars of [a-z2-7] + ".onion" (trailing
  * whitespace ignored). 0 and copy to out if valid, else -1. */
 int tor_onion_valid(const char *text, char *out, size_t n);
+/* 1 if the loopback interface must be configured before Tor starts: it is down, or its
+ * IPv4 address (host byte order, 0 if none) isn't 127.0.0.1. spruceOS leaves lo off. */
+int tor_loopback_needs_setup(int up, uint32_t addr);
 /* "via Tor" for loopback clients while Tor is on, else ip. */
 void tor_client_label(const char *ip, int tor_on, char *out, size_t n);
 /* 1: attempt a restart now (updates *last_try_s); -1: gave up (5 fails); 0: wait.
@@ -30,8 +35,12 @@ void tor_client_label(const char *ip, int tor_on, char *out, size_t n);
  * to 0 once the log shows Tor reached 100%, so a Tor that keeps dying before it
  * connects is given up on too. */
 int tor_restart_due(long now_s, long *last_try_s, int *fails);
+/* 1 if text (len bytes) is one client key: "descriptor:x25519:" + 52 base32 characters
+ * ([A-Z2-7], either case), then only optional spaces, tabs, CR or LF. Else 0. */
+int tor_auth_valid(const char *text, size_t len);
 /* Copies the onion keys and *.auth client files from <app_dir>/tor/ into hs_dir (0700,
- * files 0600), refusing symlinks. 0 even when the card has no keys. */
+ * files 0600), refusing symlinks. 0 even when the card has no keys. -1 if any .auth
+ * file isn't a valid client key: Tor would skip it and, with none left, let anyone in. */
 int tor_stage_onion(const char *app_dir, const char *hs_dir, char *err, size_t n);
 /* If the card has no secret key and hs_dir has one, copies the three onion files to
  * <app_dir>/tor/onion/. 0 on success or nothing to do. */
@@ -53,14 +62,17 @@ int tor_cmdline_is_tor(const char *cmd, size_t len);
 /* 1 only if pid is a running tor (Linux /proc check). */
 int tor_pid_is_tor(pid_t pid);
 int tor_running(void);
-/* Stages the onion keys, writes the torrc, clears the old log and starts bin/tor
- * (which daemonises), then waits up to 2 s for its pid file. 0 if Tor is running. */
+/* Brings up lo (127.0.0.1/8) if needed, stages the onion keys, writes the torrc, clears
+ * the old log and starts bin/tor (which daemonises), then waits up to 2 s for its pid
+ * file. 0 if Tor is running. */
 int tor_start(const fk_config *cfg, char *err, size_t n);
-/* SIGTERM to the pid in the pid file, once it is confirmed to be tor. */
+/* SIGTERM to the pid in the pid file, once it is confirmed to be tor; SIGKILL if it is
+ * still there after 2 s. The pid file is removed only once tor has exited. */
 void tor_stop(void);
 
 typedef struct {
     int running, ready, pct, clock_skew;
+    int wanted;       /* TOR_MARK_WANTED: with !running, the watcher is about to restart it */
     char onion[64];   /* validated address, or "" */
     char step[96];
     long elapsed_s;   /* seconds since the last successful start (boot clock); 0 if unknown */

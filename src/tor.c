@@ -15,6 +15,13 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#endif
 
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW 0
@@ -69,10 +76,15 @@ int tor_write_torrc(const tor_paths *p, int port, char *err, size_t n) {
     return 0;
 }
 
+/* Tor's clock warnings: "clock skew" (NETINFO), and "Our clock is ... behind/ahead"
+ * and "check your time" (consensus time). Any case. */
 static int has_clock_skew(const char *s, size_t len) {
-    static const char key[] = "clock skew";
-    for (size_t i = 0; i + sizeof key - 1 <= len; i++)
-        if (strncasecmp(s + i, key, sizeof key - 1) == 0) return 1;
+    static const char *const keys[] = {"clock skew", "our clock is", "check your time"};
+    for (size_t k = 0; k < sizeof keys / sizeof *keys; k++) {
+        size_t kl = strlen(keys[k]);
+        for (size_t i = 0; i + kl <= len; i++)
+            if (strncasecmp(s + i, keys[k], kl) == 0) return 1;
+    }
     return 0;
 }
 
@@ -136,6 +148,51 @@ int tor_onion_valid(const char *text, char *out, size_t n) {
     return 0;
 }
 
+int tor_loopback_needs_setup(int up, uint32_t addr) {
+    return !up || addr != 0x7f000001u;
+}
+
+/* Device: the onion service forwards to 127.0.0.1, so lo must be up with that address.
+ * Same as "ip addr add 127.0.0.1/8 dev lo; ip link set lo up", without a shell. lo is
+ * left up when Tor stops (harmless; a reboot clears it). 0 if lo is ready. */
+static int loopback_up(void) {
+#ifdef __linux__
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (s < 0) return -1;
+    struct ifreq fl, ad;
+    memset(&fl, 0, sizeof fl);
+    snprintf(fl.ifr_name, IFNAMSIZ, "lo");
+    ad = fl;
+    int rc = -1;
+    if (ioctl(s, SIOCGIFFLAGS, &fl) == 0) {
+        uint32_t addr = 0;
+        if (ioctl(s, SIOCGIFADDR, &ad) == 0 && ad.ifr_addr.sa_family == AF_INET)
+            addr = ntohl(((struct sockaddr_in *)&ad.ifr_addr)->sin_addr.s_addr);
+        if (!tor_loopback_needs_setup((fl.ifr_flags & IFF_UP) != 0, addr)) {
+            rc = 0;
+        } else {
+            struct ifreq r;
+            memset(&r, 0, sizeof r);
+            snprintf(r.ifr_name, IFNAMSIZ, "lo");
+            struct sockaddr_in *sin = (struct sockaddr_in *)&r.ifr_addr;
+            sin->sin_family = AF_INET;
+            sin->sin_addr.s_addr = htonl(0x7f000001u);
+            if (ioctl(s, SIOCSIFADDR, &r) == 0) {
+                sin->sin_addr.s_addr = htonl(0xff000000u);
+                if (ioctl(s, SIOCSIFNETMASK, &r) == 0) {
+                    fl.ifr_flags |= IFF_UP | IFF_RUNNING;
+                    if (ioctl(s, SIOCSIFFLAGS, &fl) == 0) rc = 0;
+                }
+            }
+        }
+    }
+    close(s);
+    return rc;
+#else
+    return 0;
+#endif
+}
+
 void tor_client_label(const char *ip, int tor_on, char *out, size_t n) {
     if (tor_on && (!strcmp(ip, "127.0.0.1") || !strcmp(ip, "::1"))) snprintf(out, n, "via Tor");
     else snprintf(out, n, "%s", ip);
@@ -182,6 +239,21 @@ static int copy_regular(const char *src, const char *dst, const char *label, int
     return 1;
 }
 
+int tor_auth_valid(const char *text, size_t len) {
+    static const char pre[] = "descriptor:x25519:";
+    size_t pl = sizeof pre - 1;
+    if (!text || len < pl + 52 || memcmp(text, pre, pl) != 0) return 0;
+    for (size_t i = pl; i < pl + 52; i++) {
+        char c = text[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '2' && c <= '7'))) return 0;
+    }
+    for (size_t i = pl + 52; i < len; i++) {
+        char c = text[i];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return 0;
+    }
+    return 1;
+}
+
 static const char *const onion_files[] = {"hs_ed25519_secret_key", "hs_ed25519_public_key", "hostname"};
 
 int tor_stage_onion(const char *app_dir, const char *hs_dir, char *err, size_t n) {
@@ -218,7 +290,18 @@ int tor_stage_onion(const char *app_dir, const char *hs_dir, char *err, size_t n
         char from[1100], to[1100];
         snprintf(from, sizeof from, "%s/%s", src, e->d_name);
         snprintf(to, sizeof to, "%s/%s", ac, e->d_name);
-        if (copy_regular(from, to, e->d_name, 1, err, n) < 0) rc = -1;
+        if (copy_regular(from, to, e->d_name, 1, err, n) < 0) { rc = -1; break; }
+        /* Validate the staged copy (a private regular file, read exactly as Tor will). */
+        size_t sz = 0;
+        char *text = read_file(to, &sz);
+        int ok = text && tor_auth_valid(text, sz);
+        free(text);
+        if (!ok) {
+            unlink(to);
+            snprintf(err, n, "tor/authorized_clients/%s isn't a valid client key "
+                     "(expected descriptor:x25519:<52 base32 characters>)", e->d_name);
+            rc = -1;
+        }
     }
     closedir(d);
     return rc;
@@ -383,6 +466,7 @@ static char *get_state(const tor_paths *p, const char *name) {
 static int start_locked(const fk_config *cfg, const tor_paths *p, char *err, size_t n) {
     if (!cfg->is_device) { snprintf(err, n, "Tor runs on the device only"); return -1; }
     if (tor_pid(p)) return 0;   /* someone else started it while we waited */
+    if (loopback_up()) { snprintf(err, n, "Couldn't bring up the loopback interface (lo), which Tor needs"); return -1; }
     if (sshd_private_dir(cache_root(), err, n) || sshd_private_dir(p->data, err, n)) return -1;
     if (tor_stage_onion(cfg->app_dir, p->hs, err, n)) return -1;
     if (tor_write_torrc(p, cfg->ssh_port, err, n)) return -1;
@@ -444,9 +528,14 @@ void tor_stop(void) {
     pid_t pid = tor_pid(&p);
     if (pid > 0) {
         kill(pid, SIGTERM);
-        unlink(p.pid);
         /* Give it a moment to let go of its data directory, so a quick restart works. */
         for (int i = 0; i < 20 && tor_pid_is_tor(pid); i++) usleep(100000);
+        if (tor_pid_is_tor(pid)) {   /* still tor after 2 s (checked again right before the signal) */
+            kill(pid, SIGKILL);
+            for (int i = 0; i < 10 && tor_pid_is_tor(pid); i++) usleep(100000);
+        }
+        /* The pid file stays until tor is gone, so a later stop can still find it. */
+        if (!tor_pid_is_tor(pid)) unlink(p.pid);
     }
     put_state(&p, START_FILE, NULL);
     if (lk >= 0) close(lk);
@@ -482,6 +571,7 @@ void tor_state_read(const fk_config *cfg, tor_state *st) {
     static int was_ready;
     memset(st, 0, sizeof *st);
     tor_note(st->note, sizeof st->note);
+    st->wanted = tor_marked(TOR_MARK_WANTED);
     tor_paths p;
     if (current_paths(&p)) return;
     st->running = tor_pid(&p) > 0;

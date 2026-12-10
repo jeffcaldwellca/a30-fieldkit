@@ -3,6 +3,9 @@
 #include "../src/sshd.h"
 #include "../src/config.h"
 #include "../src/transcript.h"
+#include "../src/cli.h"
+#include "../src/timesrc.h"
+#include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -81,6 +84,15 @@ TEST(tor_parse_log_clock_skew) {
     T_EQ_INT(g.clock_skew, 1);
     tor_parse_log("[notice] all good\n", &g);
     T_EQ_INT(g.clock_skew, 0);
+    /* Tor's consensus-time warnings don't say "clock skew". */
+    tor_parse_log("[warn] Our clock is 3 hours, 0 minutes behind the time published in the consensus network status document\n", &g);
+    T_EQ_INT(g.clock_skew, 1);
+    tor_parse_log("[warn] Please check your time and date settings!\n", &g);
+    T_EQ_INT(g.clock_skew, 1);
+    tor_parse_log("[notice] Bootstrapped 5% (conn): Connecting\n[warn] CHECK YOUR TIME\n", &g);
+    T_EQ_INT(g.clock_skew, 1);
+    tor_parse_log("[notice] Bootstrapped 5% (conn): Connecting to a relay at our clock-free port\n", &g);
+    T_EQ_INT(g.clock_skew, 0);
 }
 
 TEST(tor_onion_validation) {
@@ -117,6 +129,15 @@ TEST(tor_onion_validation) {
     T_EQ_INT(tor_onion_valid(addr, out, 10), -1);
 }
 
+TEST(tor_loopback_decision) {
+    /* spruceOS leaves lo down with no address; Tor's onion service needs 127.0.0.1. */
+    T_EQ_INT(tor_loopback_needs_setup(0, 0), 1);
+    T_EQ_INT(tor_loopback_needs_setup(1, 0), 1);
+    T_EQ_INT(tor_loopback_needs_setup(0, 0x7f000001u), 1);
+    T_EQ_INT(tor_loopback_needs_setup(1, 0x0a000001u), 1);
+    T_EQ_INT(tor_loopback_needs_setup(1, 0x7f000001u), 0);
+}
+
 TEST(tor_client_label_cases) {
     char o[48];
     tor_client_label("127.0.0.1", 1, o, sizeof o); T_EQ_STR(o, "via Tor");
@@ -134,6 +155,9 @@ TEST(tor_restart_policy) {
     fails = 5;
     T_EQ_INT(tor_restart_due(1000, &last, &fails), -1);
 }
+
+#define KEY52 "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST"
+#define AUTH_OK "descriptor:x25519:" KEY52 "\n"
 
 static void tmk(char *dir) { strcpy(dir, "/tmp/fk_tor_XXXXXX"); mkdtemp(dir); }
 static void tput(const char *dir, const char *rel, const char *text) {
@@ -154,7 +178,7 @@ TEST(tor_stage_copies_keys_and_auth) {
     tput(app, "tor/onion/hs_ed25519_secret_key", "SECRET");
     tput(app, "tor/onion/hs_ed25519_public_key", "PUBLIC");
     tput(app, "tor/onion/hostname", "x.onion\n");
-    tput(app, "tor/authorized_clients/laptop.auth", "auth");
+    tput(app, "tor/authorized_clients/laptop.auth", AUTH_OK);
     tput(app, "tor/authorized_clients/notes.txt", "hi");
     T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), 0);
     T_EQ_INT(mode_of(app, "hs"), 0700);
@@ -165,6 +189,53 @@ TEST(tor_stage_copies_keys_and_auth) {
     T_EQ_INT(mode_of(hs, "authorized_clients/laptop.auth"), 0600);
     T_EQ_INT(mode_of(hs, "authorized_clients/notes.txt"), -1);
     trm(app);
+}
+
+TEST(tor_auth_validation) {
+    T_EQ_INT(strlen(KEY52), 52);
+    T_EQ_INT(tor_auth_valid(AUTH_OK, strlen(AUTH_OK)), 1);
+    T_EQ_INT(tor_auth_valid("descriptor:x25519:" KEY52, 18 + 52), 1);              /* no newline */
+    const char *crlf = "descriptor:x25519:" KEY52 " \r\n\n";
+    T_EQ_INT(tor_auth_valid(crlf, strlen(crlf)), 1);
+    const char *lower = "descriptor:x25519:abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst\n";
+    T_EQ_INT(tor_auth_valid(lower, strlen(lower)), 1);                               /* Tor's base32 ignores case */
+    const char *bom = "\xef\xbb\xbf" AUTH_OK;
+    T_EQ_INT(tor_auth_valid(bom, strlen(bom)), 0);
+    /* the laptop's .auth_private line pasted by mistake */
+    const char *priv = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx:descriptor:x25519:" KEY52 "\n";
+    T_EQ_INT(tor_auth_valid(priv, strlen(priv)), 0);
+    const char *trunc = "descriptor:x25519:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRS\n";
+    T_EQ_INT(tor_auth_valid(trunc, strlen(trunc)), 0);
+    const char *longer = "descriptor:x25519:" KEY52 "A\n";
+    T_EQ_INT(tor_auth_valid(longer, strlen(longer)), 0);
+    const char *badch = "descriptor:x25519:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRS1\n";
+    T_EQ_INT(tor_auth_valid(badch, strlen(badch)), 0);
+    const char *two = AUTH_OK AUTH_OK;
+    T_EQ_INT(tor_auth_valid(two, strlen(two)), 0);
+    const char *lead = " " AUTH_OK;
+    T_EQ_INT(tor_auth_valid(lead, strlen(lead)), 0);
+    T_EQ_INT(tor_auth_valid("descriptor:x25519:" KEY52 "\0x", 18 + 52 + 2), 0);  /* embedded NUL */
+    T_EQ_INT(tor_auth_valid("", 0), 0);
+    T_EQ_INT(tor_auth_valid(NULL, 0), 0);
+}
+
+static void stage_bad_auth(const char *content) {
+    char app[64], hs[128], err[300] = "";
+    tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
+    tput(app, "tor/authorized_clients/good.auth", AUTH_OK);
+    tput(app, "tor/authorized_clients/laptop.auth", content);
+    T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), -1);
+    T_EQ_STR(err, "tor/authorized_clients/laptop.auth isn't a valid client key (expected descriptor:x25519:<52 base32 characters>)");
+    T_EQ_INT(mode_of(hs, "authorized_clients/laptop.auth"), -1);   /* never left staged */
+    trm(app);
+}
+
+TEST(tor_stage_refuses_invalid_auth) {
+    /* Tor skips a client file it can't parse, and with none left it lets everyone in. */
+    stage_bad_auth("\xef\xbb\xbf" AUTH_OK);
+    stage_bad_auth("abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx:descriptor:x25519:" KEY52 "\n");
+    stage_bad_auth("descriptor:x25519:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFG\n");
+    stage_bad_auth("auth");
 }
 
 TEST(tor_stage_secret_key_only) {
@@ -233,7 +304,7 @@ TEST(tor_stage_drops_removed_auth_and_keys) {
     tmk(app); snprintf(hs, sizeof hs, "%s/hs", app);
     tput(app, "tor/onion/hs_ed25519_secret_key", "SECRET");
     tput(app, "tor/onion/hostname", "x.onion\n");
-    tput(app, "tor/authorized_clients/laptop.auth", "auth");
+    tput(app, "tor/authorized_clients/laptop.auth", AUTH_OK);
     T_EQ_INT(tor_stage_onion(app, hs, err, sizeof err), 0);
     T_EQ_INT(mode_of(hs, "authorized_clients/laptop.auth"), 0600);
     char c[300];
@@ -469,5 +540,50 @@ TEST(tor_state_elapsed_from_boot_clock) {
     tput(stage, "tor/started", "garbage"); chmod(p, 0600);
     tor_state_read(&c, &st);
     T_EQ_INT(st.elapsed_s, 0);
+    seams_off(stage);
+}
+
+/* cli_status's stdout, captured in-process (the CLI binary can't use the test stage root). */
+static char *status_text(const fk_config *c) {
+    char path[] = "/tmp/fk_status_XXXXXX";
+    int fd = mkstemp(path);
+    fflush(stdout);
+    int saved = dup(1);
+    dup2(fd, 1);
+    cli_status(c);
+    fflush(stdout);
+    dup2(saved, 1);
+    close(saved);
+    close(fd);
+    char *s = read_file(path, NULL);
+    unlink(path);
+    return s;
+}
+
+TEST(cli_status_tor_restarting_and_clock) {
+    char stage[64], cache[128];
+    seams_on(stage, cache);
+    fk_config c; config_defaults(&c, 0);
+    char *s = status_text(&c);
+    T_CONTAINS(s, "Remote (Tor): off\n");
+    T_ASSERT(strstr(s, "clock") == NULL);
+    free(s);
+    tor_mark(TOR_MARK_WANTED, 1);   /* wanted, tor not running: the watcher restarts it */
+    s = status_text(&c);
+    T_CONTAINS(s, "Remote (Tor): restarting (Tor stopped; retrying)\n");
+    T_ASSERT(strstr(s, "Remote (Tor): off") == NULL);
+    T_ASSERT(strstr(s, "clock") == NULL);   /* desktop clock is the system's */
+    free(s);
+    tput(cache, "tor.log", "[warn] Our clock is 2 days behind the time published in the consensus\n");
+    char p[300]; snprintf(p, sizeof p, "%s/tor.log", cache); chmod(p, 0600);
+    s = status_text(&c);
+    T_CONTAINS(s, "Tor needs the right time");
+    free(s);
+    unlink(p);
+    timesrc_force_for_test(TS_UNSYNCED, NULL);
+    s = status_text(&c);
+    T_CONTAINS(s, "Tor needs the right time");
+    free(s);
+    timesrc_init(0);
     seams_off(stage);
 }

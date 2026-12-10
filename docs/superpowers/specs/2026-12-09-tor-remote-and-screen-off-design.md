@@ -74,9 +74,12 @@ and the lit screen drains the battery for nothing.
   Field Kit's `timesrc` already tracks `TS_UNSYNCED` / `TS_NTP` / `TS_MANUAL`.
 - Bundled tools come from Alpine via `device/bundle-tool.sh` with their shared
   libraries; every bundled package must appear in `THIRD_PARTY.txt` with its source
-  in releases. Tor is BSD-3-Clause.
+  in releases. Alpine's tor package is BSD-3-Clause AND GPL-3.0-only, so its
+  source ships with releases like the other GPL packages.
 - Dropbear listens on all addresses on `[ssh] port` (1337), so the onion service
-  can forward to `127.0.0.1:1337` with no change to dropbear.
+  can forward to `127.0.0.1:1337` with no change to dropbear. *Found on the device
+  (2026-12-09):* spruceOS leaves the loopback interface `lo` down with no
+  address, so Field Kit brings it up (127.0.0.1/8) before starting Tor.
 
 ## Approaches
 

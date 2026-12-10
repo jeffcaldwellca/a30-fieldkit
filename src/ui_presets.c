@@ -1,5 +1,6 @@
 #include "ui_presets.h"
 #include "gfx.h"
+#include "qr.h"
 #include "scope.h"
 #include "sshd.h"
 #include "timesrc.h"
@@ -16,7 +17,7 @@
 #define OUT_MAX 1500
 #define OUT_W 128
 #define PICK_MAX 256
-enum { SYS_SSH, SYS_SSH_KEEP, SYS_NTP, SYS_SETTIME, SYS_LOGS, SYS_HELP, SYS_COUNT };
+enum { SYS_SSH, SYS_SSH_KEEP, SYS_REMOTE, SYS_SCREEN_OFF, SYS_NTP, SYS_SETTIME, SYS_LOGS, SYS_HELP, SYS_COUNT };
 #define MAX_PRESETS 64
 #define VIEW_MAX_BYTES (4 * 1024 * 1024)
 
@@ -25,7 +26,9 @@ struct ui_presets {
     preset *p; int np;
     ui_screen screen;
     int sel, top;
+    int screen_off_req;
     netinfo ni; int ni_fixed; long ni_at;
+    tor_state tor; int tor_fixed; long tor_at;   /* Tor state, re-read every 2 s */
     /* picker */
     char pick[PICK_MAX][256];
     char pick_val[PICK_MAX][256];
@@ -80,6 +83,7 @@ ui_presets *uip_new(fk_config *cfg, preset *p, int n) {
     u->cfg = cfg; u->p = p; u->np = n < 0 ? 0 : n;
     u->screen = UI_LIST;
     u->ni_at = -100000;
+    u->tor_at = -100000;
     refresh_net(u, 1);
     return u;
 }
@@ -91,6 +95,12 @@ void uip_cancel_all(ui_presets *u) {
     runner_finish(u->r, &secs);
     u->r = NULL;
     if (u->log) { fclose(u->log); u->log = NULL; }
+}
+
+int uip_take_screen_off(ui_presets *u) {
+    int r = u->screen_off_req;
+    u->screen_off_req = 0;
+    return r;
 }
 
 void uip_free(ui_presets *u) {
@@ -116,6 +126,20 @@ const char *uip_pick_item(ui_presets *u, int i) { return i >= 0 && i < u->npick 
 int uip_busy(ui_presets *u) { return u->r != NULL; }
 const netinfo *uip_netinfo(ui_presets *u) { refresh_net(u, 0); return &u->ni; }
 void uip_set_netinfo_for_test(ui_presets *u, const netinfo *ni) { u->ni = *ni; u->ni_fixed = 1; }
+
+void uip_set_tor_state_for_test(ui_presets *u, const tor_state *st) {
+    u->tor_fixed = st != NULL;
+    if (st) u->tor = *st;
+    else u->tor_at = -100000;
+}
+
+static const tor_state *tor_now(ui_presets *u) {
+    if (!u->tor_fixed && ms_now() - u->tor_at >= 2000) {
+        tor_state_read(u->cfg, &u->tor);
+        u->tor_at = ms_now();
+    }
+    return &u->tor;
+}
 
 int uip_fds(ui_presets *u, int *fds, int max) {
     /* After EOF a pty master polls as ready forever (Linux): just reap on the tick. */
@@ -143,6 +167,14 @@ const char *uip_list_label(ui_presets *u, int i) {
         else snprintf(label, sizeof label, "SSH: on (port %d, %d connected)", u->cfg->ssh_port, sshd_connections_cached());
         break;
     case SYS_SSH_KEEP: snprintf(label, sizeof label, "SSH after exit: %s", u->cfg->ssh_keep_running ? "stays on" : "stops"); break;
+    case SYS_REMOTE: {
+        const tor_state *st = tor_now(u);
+        if (!st->running) snprintf(label, sizeof label, st->wanted ? "Remote (Tor): restarting" : "Remote (Tor): off");
+        else if (!st->ready) snprintf(label, sizeof label, "Remote (Tor): connecting %d%%", st->pct);
+        else snprintf(label, sizeof label, "Remote (Tor): on");
+        break;
+    }
+    case SYS_SCREEN_OFF: snprintf(label, sizeof label, "Screen off"); break;
     case SYS_NTP: snprintf(label, sizeof label, "Sync clock (NTP)%s", timesrc_ntp_running() ? " - running" : ""); break;
     case SYS_SETTIME: snprintf(label, sizeof label, "Set clock"); break;
     case SYS_LOGS: snprintf(label, sizeof label, "View logs"); break;
@@ -665,6 +697,14 @@ static void system_item(ui_presets *u, int which) {
             snprintf(m, sizeof m, "Changed until you leave Field Kit, but not saved to fieldkit.conf. %s", err);
             message(u, UI_LIST, m);
         }
+    } else if (which == SYS_REMOTE) {
+        if (!tor_now(u)->running) {
+            if (remote_start(u->cfg, err, sizeof err)) { message(u, UI_LIST, err); return; }
+            u->tor_at = -100000;   /* show the new state now, not in 2 s */
+        }
+        u->screen = UI_REMOTE;
+    } else if (which == SYS_SCREEN_OFF) {
+        u->screen_off_req = 1;
     } else if (which == SYS_NTP) {
         if (timesrc_kind() == TS_SYSTEM) { message(u, UI_LIST, "The desktop build uses the system clock."); return; }
         if (timesrc_ntp_start(busybox, u->cfg->ntp_server, 15)) { message(u, UI_LIST, "A clock sync is already running."); return; }
@@ -777,6 +817,14 @@ void uip_button(ui_presets *u, fk_button b) {
     case UI_HELP:
         if (b == FK_BTN_A || b == FK_BTN_B || b == FK_BTN_START) u->screen = UI_LIST;
         break;
+    case UI_REMOTE:
+        if (b == FK_BTN_B) u->screen = UI_LIST;
+        else if (b == FK_BTN_X) {
+            remote_stop();
+            u->tor_at = -100000;
+            message(u, UI_LIST, "Remote access stopped.");
+        }
+        break;
     case UI_MESSAGE:
         if (b == FK_BTN_A || b == FK_BTN_B || b == FK_BTN_START) u->screen = u->msg_back;
         break;
@@ -885,6 +933,8 @@ static void draw_list(ui_presets *u, fk_canvas *c, int y0) {
         static const char *sys_desc[SYS_COUNT] = {
             "Key-only SSH on the device. Put your public key in FieldKit/ssh/authorized_keys.",
             NULL,   /* SYS_SSH_KEEP: built below */
+            "Reach SSH from anywhere through Tor, no account needed. Relays can see this network's public IP (single-onion mode, for less lag).",
+            "Turns the screen off. Field Kit, SSH and anything running keep going. Any button turns it back on.",
             "Set the clock from the network so log times are trustworthy.",
             "Set the clock by hand when there's no internet.",
             "Read preset logs and shell transcripts on the device.",
@@ -1037,8 +1087,10 @@ static void draw_help(ui_presets *u, fk_canvas *c, int y0) {
         "PRESETS",
         "  Up/Down choose   A select   B back",
         "  Results: X run again   Y save found hosts as a target list",
+        "  Remote (Tor)  address, QR code and ssh line to reach SSH from anywhere",
         "EVERYWHERE",
         "  Menu switch Terminal/Presets   hold Menu exit",
+        "  Screen off (Presets)  any button wakes it; that press does nothing else",
         "TERMINAL COMMANDS",
         "  alpine  Alpine Linux with apk",
         "  python3 git nano tcpdump socat nmap curl tmux rsync ssh   (--help on each)",
@@ -1055,6 +1107,61 @@ static void draw_help(ui_presets *u, fk_canvas *c, int y0) {
         y += FK_CELL_H + (lines[i][0] == ' ' ? 2 : 4);
     }
     hint(c, "A/B back");
+}
+
+#define QR_MAX 240
+
+static void draw_remote(ui_presets *u, fk_canvas *c, int y0) {
+    const tor_state *st = tor_now(u);
+    char line[400];
+    int y = y0 + 6;
+    gfx_text(c, 8, y, "Remote access over Tor", FK_ACCENT, BG);
+    y += 28;
+    if (st->ready) {
+        /* Left: address and port. Right half: QR code of the address. */
+        int qy = y0 + 30, side = qr_draw(c, c->w / 2 + (c->w / 2 - QR_MAX) / 2, qy, QR_MAX, st->onion);
+        gfx_text(c, 8, y, "Address:", FK_DIM, BG); y += FK_CELL_H + 4;
+        snprintf(line, sizeof line, "%.28s", st->onion);
+        gfx_text(c, 16, y, line, FK_FG, BG); y += FK_CELL_H + 2;
+        gfx_text(c, 16, y, strlen(st->onion) > 28 ? st->onion + 28 : "", FK_FG, BG); y += FK_CELL_H + 14;
+        snprintf(line, sizeof line, "Port %d", u->cfg->ssh_port);
+        gfx_text(c, 8, y, line, FK_FG, BG); y += FK_CELL_H + 14;
+        if (side > 0 && qy + side > y) y = qy + side;
+        y += 12;
+        gfx_text(c, 8, y, "Connect with:", FK_DIM, BG); y += FK_CELL_H + 2;
+        snprintf(line, sizeof line, "ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:9050 %%h %%p' -p %d root@%s",
+                 u->cfg->ssh_port, st->onion);
+        y += wrap_text(c, 16, y, 76, line, FK_FG, 3) * FK_CELL_H + 8;
+        gfx_text(c, 8, y, "Saved ssh config: see docs/REMOTE.md", FK_DIM, BG); y += FK_CELL_H + 6;
+    } else if (st->running) {
+        /* Never "failed" while tor runs: it keeps trying and may still connect. */
+        snprintf(line, sizeof line, "Connecting to Tor: %d%% - %s", st->pct, st->step[0] ? st->step : "Starting");
+        y += wrap_text(c, 8, y, 78, line, FK_FG, 2) * FK_CELL_H + 8;
+        if (st->pct >= 100) {
+            gfx_text(c, 8, y, "Waiting for Tor to write the onion address.", FK_DIM, BG);
+        } else if (st->elapsed_s >= 180) {
+            snprintf(line, sizeof line, "Still trying after %ld min: Tor may be blocked on this network", st->elapsed_s / 60);
+            gfx_text(c, 8, y, line, FK_WARN, BG);
+        } else {
+            snprintf(line, sizeof line, "Elapsed: %ld:%02ld", st->elapsed_s / 60, st->elapsed_s % 60);
+            gfx_text(c, 8, y, line, FK_DIM, BG);
+        }
+        y += FK_CELL_H + 14;
+    } else {
+        gfx_text(c, 8, y, st->wanted ? "Restarting: Tor stopped. Field Kit retries once a minute."
+                                     : "Remote access is off.", FK_FG, BG);
+        y += FK_CELL_H + 14;
+    }
+    /* The cost of single-onion mode, stated where the address is shown. */
+    gfx_text(c, 8, y, "Single-onion: relays can see this network's public IP.", FK_DIM, BG);
+    y += FK_CELL_H + 10;
+    if (!st->ready && (st->clock_skew || timesrc_kind() == TS_UNSYNCED)) {
+        y += wrap_text(c, 8, y, 78, "Clock not set: Tor needs the right time. Use Set clock or Sync clock first",
+                       FK_WARN, 2) * FK_CELL_H + 6;
+    }
+    if (!u->ni.ip) { gfx_text(c, 8, y, "No network", FK_WARN, BG); y += FK_CELL_H + 6; }
+    if (st->note[0]) wrap_text(c, 8, y, 78, st->note, FK_WARN, 3);
+    hint(c, "X stop remote access   B back");
 }
 
 void uip_draw(ui_presets *u, fk_canvas *c, int y0) {
@@ -1085,5 +1192,6 @@ void uip_draw(ui_presets *u, fk_canvas *c, int y0) {
         break;
     case UI_LOG_VIEW: draw_log_view(u, c, y0); break;
     case UI_HELP: draw_help(u, c, y0); break;
+    case UI_REMOTE: draw_remote(u, c, y0); break;
     }
 }

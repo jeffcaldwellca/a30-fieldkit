@@ -12,8 +12,8 @@ for f in third_party/libvterm/src/*.c; do
     gcc -std=c99 -O2 -w -Ithird_party/libvterm/include -c "$f" -o "/tmp/fkb/vterm/$(basename "$f" .c).o"
 done
 SRC=$(ls src/*.c | grep -v platform_sdl.c)
-gcc -std=c11 -O2 -Wall -Wextra -D_DEFAULT_SOURCE -Isrc -Ithird_party/libvterm/include -static \
-    -o "$OUT/fieldkit" $SRC /tmp/fkb/vterm/*.o -lutil
+gcc -std=c11 -O2 -Wall -Wextra -D_DEFAULT_SOURCE -Isrc -Ithird_party/libvterm/include -Ithird_party/qrcodegen -static \
+    -o "$OUT/fieldkit" $SRC third_party/qrcodegen/qrcodegen.c /tmp/fkb/vterm/*.o -lutil
 strip "$OUT/fieldkit"
 
 echo "== busybox + applet wrappers"
@@ -38,7 +38,7 @@ echo "== bundled tools"
 export FK_BUNDLED_LIST=/tmp/fkb/bundled
 echo /bin/busybox.static > "$FK_BUNDLED_LIST"
 for t in nmap dropbear dropbearkey dbclient scp curl tmux nano rsync /usr/lib/ssh/sftp-server \
-         tcpdump socat mke2fs; do
+         tcpdump socat mke2fs tor; do
     sh device/bundle-tool.sh "$t" "$OUT"
 done
 # curl finds the bundled CA certificates even outside Field Kit's shell profile.

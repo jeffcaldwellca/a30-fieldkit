@@ -169,7 +169,7 @@ const char *uip_list_label(ui_presets *u, int i) {
     case SYS_SSH_KEEP: snprintf(label, sizeof label, "SSH after exit: %s", u->cfg->ssh_keep_running ? "stays on" : "stops"); break;
     case SYS_REMOTE: {
         const tor_state *st = tor_now(u);
-        if (!st->running) snprintf(label, sizeof label, "Remote (Tor): off");
+        if (!st->running) snprintf(label, sizeof label, st->wanted ? "Remote (Tor): restarting" : "Remote (Tor): off");
         else if (!st->ready) snprintf(label, sizeof label, "Remote (Tor): connecting %d%%", st->pct);
         else snprintf(label, sizeof label, "Remote (Tor): on");
         break;
@@ -1132,7 +1132,7 @@ static void draw_remote(ui_presets *u, fk_canvas *c, int y0) {
         snprintf(line, sizeof line, "ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:9050 %%h %%p' -p %d root@%s",
                  u->cfg->ssh_port, st->onion);
         y += wrap_text(c, 16, y, 76, line, FK_FG, 3) * FK_CELL_H + 8;
-        gfx_text(c, 8, y, "Saved ssh config: see docs/REMOTE.md", FK_DIM, BG); y += FK_CELL_H + 10;
+        gfx_text(c, 8, y, "Saved ssh config: see docs/REMOTE.md", FK_DIM, BG); y += FK_CELL_H + 6;
     } else if (st->running) {
         /* Never "failed" while tor runs: it keeps trying and may still connect. */
         snprintf(line, sizeof line, "Connecting to Tor: %d%% - %s", st->pct, st->step[0] ? st->step : "Starting");
@@ -1148,10 +1148,13 @@ static void draw_remote(ui_presets *u, fk_canvas *c, int y0) {
         }
         y += FK_CELL_H + 14;
     } else {
-        gfx_text(c, 8, y, tor_marked(TOR_MARK_WANTED) ? "Tor isn't running. Field Kit tries to restart it once a minute."
-                                                      : "Remote access is off.", FK_FG, BG);
+        gfx_text(c, 8, y, st->wanted ? "Restarting: Tor stopped. Field Kit retries once a minute."
+                                     : "Remote access is off.", FK_FG, BG);
         y += FK_CELL_H + 14;
     }
+    /* The cost of single-onion mode, stated where the address is shown. */
+    gfx_text(c, 8, y, "Single-onion: relays can see this network's public IP.", FK_DIM, BG);
+    y += FK_CELL_H + 10;
     if (!st->ready && (st->clock_skew || timesrc_kind() == TS_UNSYNCED)) {
         y += wrap_text(c, 8, y, 78, "Clock not set: Tor needs the right time. Use Set clock or Sync clock first",
                        FK_WARN, 2) * FK_CELL_H + 6;

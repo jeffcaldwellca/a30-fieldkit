@@ -14,6 +14,8 @@
 #include "ui_presets.h"
 #include "term.h"
 #include "transcript.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -21,6 +23,7 @@
 #include <string.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -216,10 +219,11 @@ static void draw_status(app *a) {
         else snprintf(ssh, sizeof ssh, "SSH %d", a->cfg.ssh_port);
         r = draw_text_left_of(c, r, ssh, FK_ACCENT) - 8;
     }
-    /* TOR: accent when reachable, dim while connecting, red if it stopped with a note. */
+    /* TOR: accent when reachable, dim while connecting or about to be restarted, red if
+     * it stopped with a note. */
     const tor_state *ts = a->fake_tor_on ? &a->fake_tor : tor_state_cached(&a->cfg);
-    if (ts->running || ts->note[0])
-        draw_text_left_of(c, r, "TOR", ts->ready ? FK_ACCENT : ts->running ? FK_DIM : FK_ERR);
+    if (ts->running || ts->wanted || ts->note[0])
+        draw_text_left_of(c, r, "TOR", ts->ready ? FK_ACCENT : ts->running || ts->wanted ? FK_DIM : FK_ERR);
 }
 
 static void draw_term_mode(app *a) {
@@ -364,6 +368,70 @@ static void install_quit_handlers(void) {
     sigaction(SIGHUP, &sa, NULL);
 }
 
+/* ---- shell commands that can cut their own SSH session ---- */
+
+typedef int (*detached_fn)(fk_config *cfg, char *err, size_t n);
+
+static int do_ssh_stop(fk_config *cfg, char *err, size_t n) { (void)cfg; (void)err; (void)n; sshd_stop(); return 0; }
+static int do_tor_stop(fk_config *cfg, char *err, size_t n) { (void)cfg; (void)err; (void)n; remote_stop(); return 0; }
+static int do_tor_start(fk_config *cfg, char *err, size_t n) { return remote_start(cfg, err, n); }
+
+/* Stopping Tor or SSH can drop the SSH session running this very command, and the
+ * log-shell then hangs up and kills the command's process group: the stop would end
+ * halfway. So fn runs in a child in its own session that ignores SIGHUP and SIGPIPE and
+ * doesn't touch the session's stdio. It reports "<rc> <err>\n" through a pipe, which the
+ * parent waits for, so the command is still synchronous when the session survives.
+ * Then the child finishes a clock sync that remote_start began (in the command's
+ * process group it would be killed as soon as the command returned). Returns fn's
+ * result with err set, or -1 if the child couldn't run or report. */
+static int run_detached(detached_fn fn, fk_config *cfg, char *err, size_t n) {
+    int pfd[2];
+    if (pipe(pfd)) { snprintf(err, n, "Cannot make a pipe (%s)", strerror(errno)); return -1; }
+    fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    fflush(NULL);
+    pid_t c = fork();
+    if (c < 0) {
+        close(pfd[0]); close(pfd[1]);
+        snprintf(err, n, "Cannot fork (%s)", strerror(errno));
+        return -1;
+    }
+    if (c == 0) {
+        close(pfd[0]);
+        setsid();
+        signal(SIGHUP, SIG_IGN);
+        signal(SIGPIPE, SIG_IGN);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
+        char e[256] = "", msg[300];
+        int rc = fn(cfg, e, sizeof e);
+        for (char *q = e; *q; q++) if (*q == '\n') *q = ' ';
+        int len = snprintf(msg, sizeof msg, "%d %s\n", rc, e);
+        if (write(pfd[1], msg, (size_t)len) != len) { /* the parent is gone: nobody to tell */ }
+        close(pfd[1]);
+        while (timesrc_ntp_running()) { timesrc_ntp_poll(); usleep(100000); }   /* saves the time source */
+        _exit(0);
+    }
+    close(pfd[1]);
+    /* Read up to the newline, not EOF: the clock-sync helper holds a copy of the pipe. */
+    char buf[300];
+    size_t got = 0;
+    while (got < sizeof buf - 1 && !memchr(buf, '\n', got)) {
+        ssize_t r = read(pfd[0], buf + got, sizeof buf - 1 - got);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    close(pfd[0]);
+    waitpid(c, NULL, WNOHANG);   /* still syncing the clock: init reaps it later */
+    buf[got] = 0;
+    char *nl = strchr(buf, '\n'), *sp = strchr(buf, ' ');
+    if (!nl || !sp || sp > nl) { snprintf(err, n, "The command stopped before it finished"); return -1; }
+    *nl = 0;
+    snprintf(err, n, "%s", sp + 1);
+    return atoi(buf);
+}
+
 static void usage(FILE *f) {
     fprintf(f, "usage: fieldkit [--app-dir DIR]              the app (screen and buttons)\n"
                "       fieldkit --list                        the presets\n"
@@ -430,24 +498,36 @@ int main(int argc, char **argv) {
     if ((run_target || yes) && !run_id) { fprintf(stderr, "fieldkit: --target and --yes go with --run ID\n"); return 2; }
     if (watch) return sshd_watch_main(&a->cfg);
     if (list) return cli_list(&a->cfg);
-    if (status) return cli_status(&a->cfg);
+    if (status) {
+        timesrc_init(a->cfg.is_device);
+        if (a->cfg.is_device) timesrc_load_shared();   /* for the clock hint */
+        return cli_status(&a->cfg);
+    }
     if (run_id || save_found) {
         fk_setup_env(&a->cfg);
         return run_id ? cli_run(&a->cfg, run_id, run_target, yes) : cli_save_found(&a->cfg);
     }
-    if (ssh_cmd == 2) { sshd_stop(); return 0; }
+    if (ssh_cmd == 2) {
+        if (run_detached(do_ssh_stop, &a->cfg, err, sizeof err)) { fprintf(stderr, "fieldkit: %s\n", err); return 1; }
+        printf("SSH stopped.\n");
+        return 0;
+    }
     if (ssh_cmd == 1) {
         fk_setup_env(&a->cfg);
         if (sshd_start(&a->cfg, err, sizeof err)) { fprintf(stderr, "fieldkit: %s\n", err); return 1; }
         printf("SSH running on port %d\n", a->cfg.ssh_port);
         return 0;
     }
-    if (tor_cmd == 2) { remote_stop(); return 0; }
+    if (tor_cmd == 2) {
+        if (run_detached(do_tor_stop, &a->cfg, err, sizeof err)) { fprintf(stderr, "fieldkit: %s\n", err); return 1; }
+        printf("Remote access stopped.\n");
+        return 0;
+    }
     if (tor_cmd == 1) {
         fk_setup_env(&a->cfg);
         timesrc_init(a->cfg.is_device);
         if (a->cfg.is_device) timesrc_load_shared();   /* remote_start syncs the clock if it isn't */
-        if (remote_start(&a->cfg, err, sizeof err)) { fprintf(stderr, "fieldkit: %s\n", err); return 1; }
+        if (run_detached(do_tor_start, &a->cfg, err, sizeof err)) { fprintf(stderr, "fieldkit: %s\n", err); return 1; }
         printf("Remote access starting. fieldkit --status shows the address when ready.\n");
         return 0;
     }
@@ -508,7 +588,13 @@ int main(int argc, char **argv) {
         }
         if (uip_tick(a->ui)) a->dirty = 1;
         long sec = now / 1000;
-        if (sec != a->last_second) { a->last_second = sec; a->dirty = 1; }   /* clock, timers */
+        if (sec != a->last_second) {   /* clock, timers */
+            a->last_second = sec;
+            a->dirty = 1;
+            /* Something else lit the screen while we had it off (spruceOS after a
+             * power-button sleep): it's on, so count idle time from now. */
+            if (a->so.off && plat_backlight_lit()) { plat_backlight(1); so_set_off(&a->so, 0, now); }
+        }
         if (uip_take_screen_off(a->ui) || so_idle_due(&a->so, now, a->cfg.screen_off_after)) {
             if (plat_backlight(0) == 0) {   /* only believe it is off if it really went dark */
                 so_set_off(&a->so, 1, now);
@@ -543,6 +629,9 @@ int main(int argc, char **argv) {
         for (int i = 0; i < n; i++) handle_input(a, &in[i]);
         if (n) a->dirty = 1;
     }
+    /* Light the screen first: if the slow shutdown below is cut short (SIGKILL),
+     * spruceOS must not be left dark. */
+    plat_backlight(1);
     end_shell(a);
     uip_free(a->ui);
     if (!a->cfg.ssh_keep_running) sshd_stop();

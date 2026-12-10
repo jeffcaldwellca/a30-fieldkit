@@ -174,6 +174,18 @@ TEST(cli_status_mentions_tor) {
     teardown();
 }
 
+TEST(cli_tor_commands_report_from_detached_child) {
+    /* The work runs in a child in its own session; its result still reaches the caller. */
+    setup();
+    T_EQ_INT(fk("--tor-start"), 1);
+    T_CONTAINS(errout, "fieldkit: SSH runs on the device only\n");
+    T_EQ_STR(out, "");
+    T_EQ_INT(fk("--tor-stop"), 0);
+    T_EQ_STR(out, "Remote access stopped.\n");
+    T_EQ_STR(errout, "");
+    teardown();
+}
+
 TEST(cli_output_has_no_terminal_controls) {
     setup();
     T_EQ_INT(fk("--run hostile --yes"), 0);

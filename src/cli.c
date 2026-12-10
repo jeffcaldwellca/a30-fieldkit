@@ -235,7 +235,7 @@ int cli_status(const fk_config *cfg) {
         printf("  never turns itself off ([ssh] stop_after_idle = 0)\n");
     tor_state st;
     tor_state_read(cfg, &st);
-    if (!st.running) printf("Remote (Tor): off\n");
+    if (!st.running) printf(st.wanted ? "Remote (Tor): restarting (Tor stopped; retrying)\n" : "Remote (Tor): off\n");
     else if (!st.ready) {
         printf("Remote (Tor): connecting %d%% (", st.pct);
         put_safe(stdout, st.step[0] ? st.step : "starting");
@@ -247,6 +247,8 @@ int cli_status(const fk_config *cfg) {
         printf("  connect with: ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:9050 %%h %%p' -p %d root@%s\n",
                cfg->ssh_port, st.onion);
     }
+    if ((st.running || st.wanted) && !st.ready && (st.clock_skew || timesrc_kind() == TS_UNSYNCED))
+        printf("  clock may be wrong: Tor needs the right time. Use Set clock or Sync clock (NTP) in Presets\n");
     if (st.note[0]) { printf("  "); put_safe(stdout, st.note); putchar('\n'); }
     return 0;
 }

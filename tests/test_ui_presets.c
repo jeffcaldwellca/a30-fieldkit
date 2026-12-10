@@ -701,6 +701,21 @@ TEST(ui_remote_labels) {
     teardown(u);
 }
 
+TEST(ui_remote_label_restarting) {
+    /* Wanted but tor not running: the watcher is about to restart it, so it isn't "off". */
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    tor_state st;
+    memset(&st, 0, sizeof st);
+    st.wanted = 1;
+    uip_set_tor_state_for_test(u, &st);
+    int i = item_index(u, "Remote (Tor)");
+    T_EQ_STR(uip_list_label(u, i), "Remote (Tor): restarting");
+    st.running = 1; st.pct = 10;   /* running wins over wanted */
+    uip_set_tor_state_for_test(u, &st);
+    T_EQ_STR(uip_list_label(u, i), "Remote (Tor): connecting 10%");
+    teardown(u);
+}
+
 TEST(ui_remote_item_opens_connect_screen) {
     ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
     tor_fake(u, 1, 0, 45);

@@ -118,6 +118,8 @@ licence. Each release includes the corresponding source.
 
 - [libvterm](https://www.leonerd.org.uk/code/libvterm/) (MIT) for terminal
   emulation. It's vendored with four memory-safety fixes.
+- [qrcodegen](https://github.com/nayuki/QR-Code-generator) by Project Nayuki
+  (MIT) for the QR code of the Tor address.
 - The [Spleen](https://github.com/fcambus/spleen) font by Frederic Cambus
   (BSD 2-Clause).
 - [spruceOS](https://github.com/spruceUI/spruceOS), whose source documents the

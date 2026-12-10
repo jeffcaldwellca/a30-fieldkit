@@ -4,7 +4,7 @@ CFLAGS  ?= -std=c11 -Wall -Wextra -O2 -g -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 # about it are noise. Test helpers ignore some results on purpose.
 CFLAGS  += $(shell $(CC) -Wno-format-truncation -E -x c /dev/null >/dev/null 2>&1 && echo -Wno-format-truncation)
 TEST_CFLAGS := -Wno-unused-result
-CPPFLAGS += -Ithird_party/libvterm/include -Isrc
+CPPFLAGS += -Ithird_party/libvterm/include -Ithird_party/qrcodegen -Isrc
 BUILD   := build
 
 VTERM_SRC := $(wildcard third_party/libvterm/src/*.c)
@@ -35,6 +35,9 @@ all: desktop
 $(BUILD)/vterm/%.o: third_party/libvterm/src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) -std=c99 -O2 -w -Ithird_party/libvterm/include -c $< -o $@
+$(BUILD)/qrcodegen.o: third_party/qrcodegen/qrcodegen.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O2 -w -Ithird_party/qrcodegen -c $< -o $@
 $(BUILD)/libvterm.a: $(VTERM_OBJ)
 	ar rcs $@ $^
 
@@ -45,7 +48,7 @@ $(BUILD)/tests/%.o: tests/%.c $(wildcard src/*.h) tests/t.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) $(CPPFLAGS) -c $< -o $@
 
-$(BUILD)/tests_bin: $(TEST_OBJ) $(CORE_OBJ) $(BUILD)/libvterm.a
+$(BUILD)/tests_bin: $(TEST_OBJ) $(CORE_OBJ) $(BUILD)/qrcodegen.o $(BUILD)/libvterm.a
 	$(CC) $(CFLAGS) -o $@ $^ $(LIBS)
 
 test: $(BUILD)/tests_bin $(BUILD)/fieldkit-if-present
@@ -56,8 +59,8 @@ $(BUILD)/fieldkit-if-present:
 	@if [ -f src/main.c ]; then $(MAKE) --no-print-directory desktop; fi
 
 desktop: $(BUILD)/fieldkit
-$(BUILD)/fieldkit: src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(PLAT_CFLAGS) -o $@ src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/libvterm.a $(PLAT_LIBS) $(LIBS)
+$(BUILD)/fieldkit: src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/qrcodegen.o $(BUILD)/libvterm.a
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(PLAT_CFLAGS) -o $@ src/main.c $(PLAT_SRC) $(CORE_OBJ) $(BUILD)/qrcodegen.o $(BUILD)/libvterm.a $(PLAT_LIBS) $(LIBS)
 
 font:
 	python3 tools/gen_font.py third_party/spleen/spleen-8x16.bdf src/font_spleen.c

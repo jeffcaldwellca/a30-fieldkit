@@ -140,7 +140,7 @@ If a `.auth` file isn't exactly `descriptor:x25519:` and a 52-character key,
 remote access doesn't start and says which file is wrong. Tor would skip such a
 file, and with no valid file left it would let everyone through.
 
-The key-pair steps above were checked on a Mac: the keys come out 52 characters
+The key-pair steps above were checked with OpenSSL 3: the keys come out 52 characters
 long, and the public key matches the private one. They haven't been tried against
 a real Tor client and service yet.
 

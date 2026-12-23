@@ -528,11 +528,13 @@ TEST(tor_state_elapsed_from_boot_clock) {
     tor_state st;
     tor_state_read(&c, &st);
     T_EQ_INT(st.elapsed_s, 0);             /* never started */
-    snprintf(v, sizeof v, "%ld\n", fk_boot_seconds() - 120);
+    /* A fresh CI machine may have been up for less than 2 minutes. */
+    long up = fk_boot_seconds(), ago = up < 120 ? up : 120;
+    snprintf(v, sizeof v, "%ld\n", up - ago);
     tput(stage, "tor/started", v);
     snprintf(p, sizeof p, "%s/tor/started", stage); chmod(p, 0600);
     tor_state_read(&c, &st);
-    T_ASSERT(st.elapsed_s >= 120 && st.elapsed_s <= 125);
+    T_ASSERT(st.elapsed_s >= ago && st.elapsed_s <= ago + 5);
     snprintf(v, sizeof v, "%ld\n", fk_boot_seconds() + 1000);
     tput(stage, "tor/started", v); chmod(p, 0600);
     tor_state_read(&c, &st);

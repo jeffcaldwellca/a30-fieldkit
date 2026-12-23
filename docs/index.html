@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A30 Field Kit: pocket network toolkit for the Miyoo A30</title>
+<meta name="description" content="A pocket terminal and network checker for the Miyoo A30 running spruceOS: a real shell, key-only SSH and one-button nmap checks, all logged to the SD card. Free and open source.">
+<link rel="canonical" href="https://www.jeffcaldwell.ca/a30-fieldkit/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="A30 Field Kit">
+<meta property="og:description" content="A pocket terminal and network checker for the Miyoo A30: a real shell, key-only SSH and one-button nmap checks, all logged.">
+<meta property="og:url" content="https://www.jeffcaldwell.ca/a30-fieldkit/">
+<meta property="og:image" content="https://www.jeffcaldwell.ca/a30-fieldkit/images/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#10063a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%2310063a' d='M0 0h16v16H0z'/%3E%3Cpath fill='%2345d6ff' d='M2 7h3v9H2z'/%3E%3Cpath fill='%23ff4fc3' d='M6 2h4v14H6z'/%3E%3Cpath fill='%23ffa23a' d='M11 9h3v7h-3z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sometype+Mono:wght@400;600&family=Tektur:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --night: #10063a;
+  --raised: #1d0f5c;
+  --ink: #ece6ff;
+  --muted: #b3a6e8;
+  --cyan: #45d6ff;
+  --magenta: #ff4fc3;
+  --orange: #ffa23a;
+  --display: "Tektur", "Arial Narrow", sans-serif;
+  --mono: "Sometype Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--night); color: var(--ink); font: 400 1rem/1.6 var(--mono); }
+a { color: var(--cyan); text-underline-offset: .2em; }
+a:hover { color: var(--orange); }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+img { max-width: 100%; height: auto; display: block; }
+h1, h2, p, ul, ol, dl, dd, figure { margin: 0; }
+.wrap { width: min(68rem, 100% - 2.5rem); margin-inline: auto; }
+
+/* The city of text */
+.hero { position: relative; min-height: min(100svh, 56rem); display: flex; align-items: flex-end; overflow: hidden;
+  background: linear-gradient(#10063a, #3b1490 55%, #10063a); }
+#city { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero::after { content: ""; position: absolute; inset: 30% 0 0; background: linear-gradient(transparent, rgb(16 6 58 / .88) 60%, var(--night)); }
+.hero .wrap { position: relative; z-index: 1; padding-block: 8rem 3rem; }
+h1 { font: 800 clamp(3.2rem, 12.5vw, 9.5rem)/.86 var(--display); letter-spacing: -.02em; }
+.lede { max-width: 36rem; margin-top: 1.75rem; font-size: 1.15rem; }
+.go { display: flex; flex-wrap: wrap; gap: .9rem 1.75rem; align-items: center; margin-top: 1.75rem; }
+.button { background: var(--orange); color: var(--night); font-weight: 600; text-decoration: none; padding: .75rem 1.25rem; }
+.button:hover { background: var(--ink); color: var(--night); }
+
+section { padding-block: 4.5rem 0; }
+h2 { font: 800 clamp(1.7rem, 4vw, 2.5rem)/1.1 var(--display); margin-bottom: 1.25rem; }
+section p { max-width: 42rem; }
+section p + p { margin-top: 1rem; }
+
+.screens { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; }
+.screens img { width: 100%; border: 2px solid var(--raised); margin-bottom: 1rem; }
+
+.checks { margin-top: 2rem; }
+.checks div { display: grid; grid-template-columns: 19rem 1fr; gap: .25rem 2rem; padding: .7rem .9rem; }
+.checks div:nth-child(odd) { background: var(--raised); }
+.checks dt { font-weight: 600; }
+.checks code { color: var(--cyan); overflow-wrap: anywhere; }
+
+ol { padding-left: 1.6rem; max-width: 44rem; }
+li + li { margin-top: .7rem; }
+li::marker { color: var(--magenta); font-weight: 600; }
+pre { margin: 1.25rem 0 0; padding: 1rem; background: var(--raised); color: var(--cyan); overflow-x: auto; font: inherit; }
+.after { margin-top: 1.5rem; }
+
+footer { margin-top: 5rem; padding-block: 2rem 3rem; background: var(--raised); color: var(--muted); }
+footer nav { display: flex; flex-wrap: wrap; gap: .5rem 1.75rem; margin-bottom: 1.25rem; }
+footer p { max-width: 46rem; }
+
+@media (max-width: 44rem) {
+  .screens, .checks div { grid-template-columns: 1fr; }
+  .screens { gap: 2rem; }
+  section { padding-top: 3.5rem; }
+}
+</style>
+</head>
+<body>
+<header class="hero">
+  <canvas id="city" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1>A30<br>Field Kit</h1>
+    <p class="lede">A pocket terminal and network checker for the Miyoo A30 running spruceOS. For networks you own or have written permission to test.</p>
+    <p class="go">
+      <a class="button" href="https://github.com/jeffcaldwellca/a30-fieldkit/releases">Download the beta</a>
+      <a href="https://github.com/jeffcaldwellca/a30-fieldkit">Source on GitHub</a>
+    </p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section>
+    <h2>Two modes, one button apart</h2>
+    <div class="screens">
+      <figure>
+        <img src="images/term.png" width="640" height="480" alt="Terminal mode: a shell prompt above an on-screen keyboard">
+        <figcaption><strong>Terminal.</strong> A full shell with vi, nano, tmux, python3 and git, typed on the D-pad or over key-only SSH. Alpine Linux and apk are one command away.</figcaption>
+      </figure>
+      <figure>
+        <img src="images/presets.png" width="640" height="480" alt="Presets mode: a menu of network checks and system settings">
+        <figcaption><strong>Presets.</strong> Network checks at the press of a button. You see the exact command first, and nothing runs until you say so.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>What it checks</h2>
+    <p>Scans stay at a /22 or smaller unless you write a bigger range into a target list. Every run is logged to the SD card with the time and network details.</p>
+    <dl class="checks">
+      <div><dt>Network info</dt><dd><code>ip -4 addr; ip route; wpa_cli status</code></dd></div>
+      <div><dt>Nearby Wi-Fi networks</dt><dd><code>wpa_cli scan_results</code></dd></div>
+      <div><dt>Find hosts on this network</dt><dd><code>nmap -sn {subnet}</code></dd></div>
+      <div><dt>Common open ports</dt><dd><code>nmap --top-ports 100 -iL {targets}</code></dd></div>
+      <div><dt>Service versions</dt><dd><code>nmap -sV --top-ports 100 -iL {targets}</code></dd></div>
+      <div><dt>Reachability and route</dt><dd><code>ping -c 4 {target}; traceroute -w 2 {target}</code></dd></div>
+      <div><dt>DNS lookup</dt><dd><code>nslookup {target}</code></dd></div>
+      <div><dt>HTTP headers</dt><dd><code>curl -sS -I -k -m 10 {target}</code></dd></div>
+    </dl>
+    <p class="after">It doesn't do over-the-air Wi-Fi attacks. The A30 doesn't have the radio for them.</p>
+  </section>
+
+  <section>
+    <h2>Put it on your A30</h2>
+    <ol>
+      <li>Download the <code>miyoo-a30.zip</code> from <a href="https://github.com/jeffcaldwellca/a30-fieldkit/releases">Releases</a> and unzip it.</li>
+      <li>Copy <code>App/FieldKit</code> and <code>App/FieldKitProbe</code> into the <code>App</code> folder on your SD card.</li>
+      <li>Open Field Kit Probe once to check the screen and buttons.</li>
+      <li>Open Field Kit. Menu switches modes; hold it to exit.</li>
+    </ol>
+    <p class="after">To get in from a laptop, add your public key to <code>App/FieldKit/ssh/authorized_keys</code>, turn on SSH in Presets, then:</p>
+    <pre>ssh -p 1337 root@&lt;device ip&gt;</pre>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav aria-label="Project links">
+      <a href="https://github.com/jeffcaldwellca/a30-fieldkit/blob/main/docs/USAGE.md">User guide</a>
+      <a href="https://github.com/jeffcaldwellca/a30-fieldkit/blob/main/docs/SSH.md">SSH setup</a>
+      <a href="https://github.com/jeffcaldwellca/a30-fieldkit/issues">Report a bug</a>
+      <a href="https://www.jeffcaldwell.ca/">Jeff Caldwell</a>
+    </nav>
+    <p>MIT licensed. Not affiliated with Miyoo or spruceOS. Hack the planet, with written permission.</p>
+  </div>
+</footer>
+
+<script>
+// A flight through towers of Field Kit's own commands. Without WebGL the hero keeps its gradient.
+(() => {
+  const canvas = document.getElementById('city');
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+  if (!gl) return;
+
+  const LINES = ['nmap -sn -oG hosts.txt 192.168.1.0/24', 'nmap --top-ports 100 -iL targets.txt',
+    'nmap -sV --top-ports 100 -iL targets.txt', 'ping -c 4 192.168.1.1', 'traceroute -w 2 192.168.1.1',
+    'nslookup printer.lab.local', 'curl -sS -I -k -m 10 192.168.1.10', 'wpa_cli -i wlan0 scan_results',
+    'ip -4 addr show wlan0', 'ip route', 'cat /etc/resolv.conf', 'ssh -p 1337 root@192.168.1.42',
+    'fieldkit --run findhosts', 'fieldkit --status', '22/tcp open ssh', '80/tcp open http', '443/tcp open https'];
+  const page = document.createElement('canvas');
+  page.width = page.height = 1024;
+  const pen = page.getContext('2d');
+  pen.fillStyle = '#000'; pen.fillRect(0, 0, 1024, 1024);
+  pen.font = '600 26px ui-monospace, Menlo, Consolas, monospace';
+  for (let row = 0; row < 32; row++) {
+    let text = '';
+    for (let i = row * 5; text.length < 56; i++) text += LINES[i % LINES.length] + '  ';
+    pen.fillStyle = row % 5 === 2 ? '#fff' : '#999';
+    // Fit whole commands to the tile width, so it repeats without cutting one in half.
+    pen.setTransform(1024 / pen.measureText(text).width, 0, 0, 1, 0, 0);
+    pen.fillText(text, 0, row * 32 + 25);
+  }
+
+  const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
+    attribute vec3 pos; attribute vec2 face; attribute vec2 text; attribute vec3 tint;
+    uniform float aspect, lift; varying vec2 vFace, vText; varying vec3 vTint; varying float vDepth;
+    void main() {
+      float d = -pos.z; vDepth = d; vFace = face; vText = text; vTint = tint;
+      float f = aspect < 1.0 ? 1.15 : 1.5;
+      gl_Position = vec4(pos.x * f / aspect, pos.y * f - lift * d, (d * 1.002 - 0.2), d);
+    }`));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
+    precision mediump float; uniform sampler2D page; uniform float time;
+    varying vec2 vFace, vText; varying vec3 vTint; varying float vDepth;
+    void main() {
+      vec2 e = min(vFace, 1.0 - vFace);
+      float edge = smoothstep(0.022, 0.0, min(e.x, e.y * 3.0));
+      float ink = texture2D(page, vText).r;
+      float pulse = smoothstep(0.06, 0.0, abs(fract(vFace.y - time * 0.12 + vTint.g) - 0.5));
+      vec3 c = vTint * (0.13 + ink * (0.85 + pulse) + edge * 0.9);
+      gl_FragColor = vec4(mix(vec3(0.23, 0.08, 0.56), c, exp(-vDepth * 0.034)), 1.0);
+    }`));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { canvas.remove(); return; }
+  gl.useProgram(prog);
+
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, page);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+
+  // Fixed seed, so the skyline is the same on every visit.
+  let seed = 1995;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const TINTS = [[.27, .84, 1], [.27, .84, 1], [.42, .45, 1], [1, .31, .76], [1, .31, .76], [1, .64, .23]];
+  const ROWS = 22, GAP = 4.2, LENGTH = ROWS * GAP;
+  const towers = [];
+  for (let r = 0; r < ROWS; r++) for (const col of [-4, -3, -2, -1, 1, 2, 3, 4]) {
+    towers.push({ x: col * 3.6 - Math.sign(col) * .9, z: r * GAP, w: 1 + rnd() * .35,
+      h: 2.5 + rnd() * rnd() * 11, tint: TINTS[Math.floor(rnd() * TINTS.length)], u: rnd(), v: rnd() });
+  }
+
+  const STRIDE = 10, data = new Float32Array(towers.length * 12 * STRIDE);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  [['pos', 3, 0], ['face', 2, 3], ['text', 2, 5], ['tint', 3, 7]].forEach(([name, size, at]) => {
+    const loc = gl.getAttribLocation(prog, name);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE * 4, at * 4);
+  });
+  const uniform = name => gl.getUniformLocation(prog, name);
+  const uAspect = uniform('aspect'), uLift = uniform('lift'), uTime = uniform('time');
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(.23, .08, .56, 1);
+
+  const FLOOR = -3, CORNERS = [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]];
+  let n = 0;
+  const quad = (t, x0, z0, x1, z1) => {
+    const wide = Math.hypot(x1 - x0, z1 - z0);
+    for (const [a, b] of CORNERS) {
+      data.set([x0 + (x1 - x0) * a, FLOOR + t.h * b, z0 + (z1 - z0) * a, a, b,
+        t.u + a * wide / 5, t.v - b * t.h / 5, ...t.tint], n);
+      n += STRIDE;
+    }
+  };
+
+  const draw = seconds => {
+    const scale = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.round(canvas.clientWidth * scale), h = Math.round(canvas.clientHeight * scale);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+    n = 0;
+    for (const t of towers) {
+      const back = -((((t.z - seconds * 1.1) % LENGTH) + LENGTH) % LENGTH), front = back + t.w * 2;
+      quad(t, t.x - t.w, front, t.x + t.w, front);
+      // Only the side facing the avenue is ever visible.
+      if (t.x > 0) quad(t, t.x - t.w, back, t.x - t.w, front);
+      else quad(t, t.x + t.w, front, t.x + t.w, back);
+    }
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.uniform1f(uAspect, w / h); gl.uniform1f(uLift, -.2); gl.uniform1f(uTime, seconds);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, n / STRIDE);
+  };
+
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  let frame = 0, last = 0, clock = 2, visible = true;
+  const tick = now => {
+    clock += Math.min((now - last) / 1000, .05); last = now;
+    draw(clock);
+    frame = requestAnimationFrame(tick);
+  };
+  const update = () => {
+    cancelAnimationFrame(frame);
+    if (still.matches) draw(clock);
+    else if (visible) { last = performance.now(); frame = requestAnimationFrame(tick); }
+  };
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; update(); }).observe(canvas);
+  still.addEventListener('change', update);
+  addEventListener('resize', () => { if (still.matches) draw(clock); });
+  canvas.addEventListener('webglcontextlost', () => { cancelAnimationFrame(frame); canvas.remove(); });
+  update();
+})();
+</script>
+</body>
+</html>

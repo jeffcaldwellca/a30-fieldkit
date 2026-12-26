@@ -152,6 +152,11 @@ int config_load(fk_config *c, const char *path, char *err, size_t errlen) {
         } else if (!strcmp(s, "ssh") && !strcmp(k, "stop_after_idle")) {
             bad = to_int(v, &iv) || iv < 0 || iv > 10080;   /* up to a week */
             if (!bad) c->ssh_stop_after_idle = iv;
+        } else if (!strcmp(s, "display") && !strcmp(k, "screen_off_after")) {
+            bad = to_int(v, &iv) || iv < 0 || iv > 10080;
+            if (!bad) c->screen_off_after = iv;
+        } else if (!strcmp(s, "tor") && !strcmp(k, "start_with_app")) {
+            bad = ini_bool(v, &c->tor_start_with_app);
         } else if (!strcmp(s, "time") && !strcmp(k, "ntp_server")) {
             bad = strlen(v) >= sizeof c->ntp_server;
             if (!bad) copy(c->ntp_server, sizeof c->ntp_server, v);

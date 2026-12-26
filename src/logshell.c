@@ -2,6 +2,7 @@
 #include "netinfo.h"
 #include "procs.h"
 #include "timesrc.h"
+#include "tor.h"
 #include "transcript.h"
 #include "vtscreen.h"
 #include <errno.h>
@@ -34,11 +35,14 @@ static void catch_signal(int sig, void (*fn)(int)) {
     sigaction(sig, &sa, NULL);
 }
 
+/* The client's address for the log, or "via Tor" for loopback while Tor runs. */
 static void client_ip(char *out, size_t n) {
     const char *c = getenv("SSH_CLIENT");
-    snprintf(out, n, "%s", c && *c ? c : "-");
-    char *sp = strchr(out, ' ');
+    char ip[64];
+    snprintf(ip, sizeof ip, "%s", c && *c ? c : "-");
+    char *sp = strchr(ip, ' ');
     if (sp) *sp = 0;
+    tor_client_label(ip, tor_running(), out, n);
 }
 
 static void sessions_dir(const fk_config *cfg, char *out, size_t n) {

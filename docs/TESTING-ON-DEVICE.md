@@ -39,5 +39,28 @@ rotation are wrong.
 - [ ] `alpine setup` creates the image (or explains what the kernel lacks), and
       `alpine apk add htop` then `alpine htop` work.
 
+### Screen off and remote access over Tor
+
+Not yet checked on an A30. Tor 0.4.9.18 has been run on one: it bootstrapped in
+about 21 s and used about 23 MB.
+
+- [ ] Writing `0` to `/sys/devices/virtual/disp/disp/attr/lcdbl` turns the
+      backlight off, and writing the saved value back restores it.
+- [ ] **Screen off** in Presets blanks the screen, any button wakes it, and the
+      waking press isn't typed, doesn't switch modes and doesn't exit (try
+      holding D-pad down and Menu). `screen_off_after = 1` does it after a minute.
+- [ ] The screen is back on after holding Menu to exit, and after `kill` of
+      Field Kit over SSH while the screen is off.
+- [ ] **Remote (Tor)** bootstraps on Wi-Fi with a synced clock, shows an address
+      and QR code, and SSH works over the onion from a laptop.
+- [ ] The address is the same after a reboot (`App/FieldKit/tor/onion/` is on the
+      card).
+- [ ] With a `.auth` file in `tor/authorized_clients/`, a laptop without the
+      matching key can't connect, and one with it can.
+- [ ] With **SSH after exit: stops**, leaving Field Kit stops Tor too, and
+      idle auto-off does the same.
+- [ ] With **SSH after exit: stays on**, Tor survives leaving the app.
+- [ ] Memory used by `tor` is noted (should be well under 100 MB).
+
 Before posting logs, remove anything you don't want public: IP addresses,
 network names, hostnames.

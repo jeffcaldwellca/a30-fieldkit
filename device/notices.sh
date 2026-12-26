@@ -18,9 +18,10 @@ Third-party software in Field Kit
 
 fieldkit itself is MIT-licensed (see LICENSE). It is statically linked with:
   - libvterm 0.3.3 (MIT), with the memory-safety fixes marked "FieldKit patch"
+  - Nayuki QR Code generator (MIT)
   - musl libc (MIT)
 and embeds glyphs from the Spleen 8x16 font (BSD-2-Clause). The fieldkit,
-libvterm and Spleen licence texts are in licenses/; musl's is at
+libvterm, QR Code generator and Spleen licence texts are in licenses/; musl's is at
 https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
 
 The programs in bin/, libexec/ and lib/ are unmodified binaries from the Alpine
@@ -51,6 +52,7 @@ TAIL
 mkdir -p "$OUT/licenses"
 cp /src/LICENSE "$OUT/licenses/fieldkit.txt"
 cp /src/third_party/libvterm/LICENSE "$OUT/licenses/libvterm.txt"
+cp /src/third_party/qrcodegen/LICENSE "$OUT/licenses/qrcodegen.txt"
 cp /src/third_party/spleen/LICENSE "$OUT/licenses/spleen.txt"
 # Package list for tools/fetch-sources.sh (kept outside the app folder).
 echo "$PKGS" > /src/dist/packages.txt

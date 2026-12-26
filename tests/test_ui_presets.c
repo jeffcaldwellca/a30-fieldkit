@@ -2,6 +2,8 @@
 #include "../src/ui_presets.h"
 #include "../src/timesrc.h"
 #include "../src/transcript.h"
+#include "../src/gfx.h"
+#include "../src/tor.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <stdlib.h>
@@ -307,6 +309,17 @@ static void select_item(ui_presets *u, const char *label) {
     int i = item_index(u, label);
     for (int k = 0; k < i; k++) uip_button(u, FK_BTN_DOWN);
     uip_button(u, FK_BTN_A);
+}
+
+TEST(ui_screen_off_item) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    T_ASSERT(item_index(u, "Screen off") > 0);
+    T_EQ_INT(uip_take_screen_off(u), 0);
+    select_item(u, "Screen off");
+    T_EQ_INT(uip_take_screen_off(u), 1);
+    T_EQ_INT(uip_take_screen_off(u), 0);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    teardown(u);
 }
 
 TEST(ui_logs_listed_newest_first) {
@@ -656,5 +669,96 @@ TEST(ui_save_found_uses_current_network) {
     char *t = read_file(p, NULL);
     T_CONTAINS(t, "192.168.1.9\n");
     free(t);
+    teardown(u);
+}
+
+/* ---- Remote (Tor) ---- */
+
+#define ONION_OK "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion"
+
+static void tor_fake(ui_presets *u, int running, int ready, int pct) {
+    tor_state st;
+    memset(&st, 0, sizeof st);
+    st.running = running; st.ready = ready; st.pct = pct;
+    if (ready) snprintf(st.onion, sizeof st.onion, "%s", ONION_OK);
+    snprintf(st.step, sizeof st.step, "%s", ready ? "Done" : "Loading relay descriptors");
+    uip_set_tor_state_for_test(u, &st);
+}
+
+TEST(ui_remote_labels) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    tor_fake(u, 0, 0, 0);
+    int i = item_index(u, "Remote (Tor)");
+    T_ASSERT(i > 0);
+    T_EQ_STR(uip_list_label(u, i), "Remote (Tor): off");
+    /* SSH, SSH after exit, Remote (Tor), Screen off */
+    T_ASSERT(strstr(uip_list_label(u, i - 1), "SSH after exit") != NULL);
+    T_EQ_STR(uip_list_label(u, i + 1), "Screen off");
+    tor_fake(u, 1, 0, 45);
+    T_EQ_STR(uip_list_label(u, i), "Remote (Tor): connecting 45%");
+    tor_fake(u, 1, 1, 100);
+    T_EQ_STR(uip_list_label(u, i), "Remote (Tor): on");
+    teardown(u);
+}
+
+TEST(ui_remote_label_restarting) {
+    /* Wanted but tor not running: the watcher is about to restart it, so it isn't "off". */
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    tor_state st;
+    memset(&st, 0, sizeof st);
+    st.wanted = 1;
+    uip_set_tor_state_for_test(u, &st);
+    int i = item_index(u, "Remote (Tor)");
+    T_EQ_STR(uip_list_label(u, i), "Remote (Tor): restarting");
+    st.running = 1; st.pct = 10;   /* running wins over wanted */
+    uip_set_tor_state_for_test(u, &st);
+    T_EQ_STR(uip_list_label(u, i), "Remote (Tor): connecting 10%");
+    teardown(u);
+}
+
+TEST(ui_remote_item_opens_connect_screen) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    tor_fake(u, 1, 0, 45);
+    select_item(u, "Remote (Tor)");
+    T_EQ_INT(uip_screen(u), UI_REMOTE);
+    uip_button(u, FK_BTN_B);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    uip_button(u, FK_BTN_A);   /* still on the item */
+    T_EQ_INT(uip_screen(u), UI_REMOTE);
+    uip_button(u, FK_BTN_X);
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_EQ_STR(uip_message(u), "Remote access stopped.");
+    teardown(u);
+}
+
+TEST(ui_remote_start_error_shows_message) {
+    /* The desktop build can't start SSH or Tor: the error is shown, not the connect screen. */
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    tor_fake(u, 0, 0, 0);
+    select_item(u, "Remote (Tor)");
+    T_EQ_INT(uip_screen(u), UI_MESSAGE);
+    T_CONTAINS(uip_message(u), "device only");
+    uip_button(u, FK_BTN_A);
+    T_EQ_INT(uip_screen(u), UI_LIST);
+    teardown(u);
+}
+
+TEST(ui_remote_connect_screen_draws_address) {
+    ui_presets *u = setup("[preset hello]\nname = Hello\ntarget = none\ncmd = echo hi\n");
+    tor_fake(u, 1, 1, 100);
+    select_item(u, "Remote (Tor)");
+    T_EQ_INT(uip_screen(u), UI_REMOTE);
+    fk_canvas *c = gfx_canvas_new(640, 480);
+    uip_draw(u, c, 16);
+    int white = 0, black = 0;
+    for (int y = 0; y < c->h; y++)
+        for (int x = c->w / 2; x < c->w; x++) {
+            uint32_t p = c->px[y * c->w + x] & 0xFFFFFF;
+            if (p == 0xFFFFFF) white++;
+            if (p == 0x000000) black++;
+        }
+    T_ASSERT(white > 0);   /* the QR code: white quiet zone, black modules */
+    T_ASSERT(black > 0);
+    gfx_canvas_free(c);
     teardown(u);
 }

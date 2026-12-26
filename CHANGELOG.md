@@ -6,6 +6,23 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Remote access over Tor: SSH reachable from anywhere through an onion service,
+  with no account or port forwarding.
+  - Presets: **Remote (Tor)** starts it and shows the address, a QR code and an
+    `ssh` command. The status bar shows **TOR**.
+  - `fieldkit --tor-start` and `--tor-stop`, and Tor in `fieldkit --status`.
+  - `[tor] start_with_app` starts it whenever Field Kit opens.
+  - The address stays the same: it's kept in `App/FieldKit/tor/onion/` on the SD
+    card. `tor/authorized_clients/` limits who can connect.
+  - Tor follows SSH: it stops when SSH stops, and is restarted if it dies.
+  - SSH session logs from Tor clients say `via Tor`.
+  - See [docs/REMOTE.md](docs/REMOTE.md). Tor runs in single-onion mode, so relays
+    can see the network's public IP.
+- Presets: **Screen off** turns the screen off while everything keeps running.
+  Any button wakes it, and that press does nothing else. `[display]
+  screen_off_after` turns it off after that many minutes without a button press.
+
 ## [0.2.1] - 2026-12-08
 
 ### Added

@@ -1,5 +1,6 @@
 #include "t.h"
 #include "../src/sshd.h"
+#include "../src/tor.h"
 #include "../src/logshell.h"
 #include "../src/transcript.h"
 #include <dirent.h>
@@ -488,3 +489,48 @@ TEST(procs_find_by_cmdline_and_environ) {
     T_EQ_INT(missing, -1);
 }
 #endif
+
+TEST(sshd_stop_clears_tor_markers) {
+    char stage[64];
+    mktmp(stage);
+    sshd_stage_root_for_test(stage);
+    tor_cache_root_for_test(stage);
+    tor_mark(TOR_MARK_WANTED, 1);
+    tor_mark(TOR_MARK_STARTED_SSH, 1);
+    int before = sshd_stop_calls_for_test();
+    sshd_stop();
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_marked(TOR_MARK_STARTED_SSH), 0);
+    T_EQ_INT(sshd_stop_calls_for_test(), before + 1);
+    sshd_stage_root_for_test(NULL);
+    tor_cache_root_for_test(NULL);
+    rmrf(stage);
+}
+
+TEST(ssh_stage_root_seam) {
+    char stage[64], out[256];
+    mktmp(stage);
+    sshd_stage_root_for_test(stage);
+    T_EQ_INT(sshd_pick_stage_root(out, sizeof out), 0);
+    T_EQ_STR(out, stage);
+    sshd_stage_root_for_test(NULL);
+    if (sshd_pick_stage_root(out, sizeof out) == 0) T_ASSERT(strcmp(out, stage) != 0);
+    rmrf(stage);
+}
+
+TEST(ssh_watch_end_clears_tor_markers) {
+    char stage[64];
+    mktmp(stage);
+    sshd_stage_root_for_test(stage);
+    tor_cache_root_for_test(stage);
+    tor_mark(TOR_MARK_WANTED, 1);
+    tor_mark(TOR_MARK_STARTED_SSH, 1);
+    fk_config c; config_defaults(&c, 0);
+    c.ssh_stop_after_idle = 0;             /* the watcher runs only for Tor */
+    T_EQ_INT(sshd_watch_main(&c), 0);      /* dropbear isn't running: the loop ends at once */
+    T_EQ_INT(tor_marked(TOR_MARK_WANTED), 0);
+    T_EQ_INT(tor_marked(TOR_MARK_STARTED_SSH), 0);
+    sshd_stage_root_for_test(NULL);
+    tor_cache_root_for_test(NULL);
+    rmrf(stage);
+}

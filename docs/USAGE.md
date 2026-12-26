@@ -11,7 +11,7 @@ to exit. **Help & controls** in Presets shows all of this on the device.
 - [Time source](#time-source)
 - [Settings](#settings)
 
-For SSH, see [SSH.md](SSH.md). For the bundled tools and `alpine`, see
+For SSH, see [SSH.md](SSH.md), and for Tor, [REMOTE.md](REMOTE.md). For the bundled tools and `alpine`, see
 [SOFTWARE.md](SOFTWARE.md).
 
 ## Controls
@@ -37,12 +37,20 @@ For SSH, see [SSH.md](SSH.md). For the bundled tools and `alpine`, see
 - **keys layer:** Esc, Tab, Home/End, PgUp/PgDn, ^C ^D ^Z ^L ^R ^A ^E ^U ^W,
   F1-F10 and the arrows.
 - **In Presets:** Up/Down move, A selects and B goes back.
+- **Screen off:** choose **Screen off** in Presets, or set `[display] screen_off_after`
+  to turn it off by itself after that many minutes without a button press.
+  - Field Kit, SSH and anything running keep going.
+  - Any button turns the screen back on, and that press does nothing else: it
+    isn't typed, and it doesn't switch modes or exit. Holding it doesn't repeat.
+  - Field Kit puts the screen back to its saved brightness when you leave.
 
 ## Status bar
 
 From left to right:
 - the mode tabs;
 - SSH, when it's on, with the number of connected clients in brackets;
+- TOR, when remote access is on: dim while connecting, light blue when the
+  address is ready, red if it stopped with a note;
 - RUN, DONE or FAIL for a preset running or finished in the background;
 - LOG when session logging is on;
 - Wi-Fi signal and IP address;
@@ -66,6 +74,18 @@ rebuilding. These are the ones that ship:
 | HTTP headers (`curl -I`) | one target |
 
 Each check shows the exact command and its values, and asks before it runs.
+
+Below the checks, the list has these items:
+
+| Item | What it does |
+|---|---|
+| **SSH: off** / **SSH: on** | start or stop the SSH server (see [SSH.md](SSH.md)) |
+| **SSH after exit: stops** / **stays on** | whether SSH keeps running after you leave Field Kit |
+| **Remote (Tor): off** / **connecting 40%** / **on** | turn on remote access over Tor and open the connect screen: address, QR code and an `ssh` command. **X** stops it. See [REMOTE.md](REMOTE.md) |
+| **Screen off** | turn the screen off; any button wakes it |
+| **Sync clock (NTP)**, **Set clock** | set the clock (see [Time source](#time-source)) |
+| **View logs** | read preset logs and shell transcripts |
+| **Help & controls** | the controls, on the device |
 
 ### Targets
 
@@ -117,7 +137,9 @@ fieldkit --run findhosts                 # shows the command and values, asks "R
 fieldkit --run ports --target lab        # a target list from targets/ (lab.txt)
 fieldkit --run dns --target 10.0.0.5     # one target: from a list, the router or found hosts
 fieldkit --save-found                    # last Find hosts results -> targets/found-<subnet>.txt
-fieldkit --status                        # SSH on or off, who is connected
+fieldkit --status                        # SSH on or off, who is connected, remote access
+fieldkit --tor-start                     # turn on remote access over Tor (starts SSH too)
+fieldkit --tor-stop                      # turn it off
 ```
 
 - Leaving out `--target` lists the values the check accepts. Anything else is
@@ -192,11 +214,13 @@ sensitive once you've used it on an engagement.
 | Section | Key | Default | What it does |
 |---|---|---|---|
 | `[display]` | `rotation` | `270` | rotation from the app's 640x480 canvas to the screen: 0, 90, 180 or 270 |
+| `[display]` | `screen_off_after` | `0` | turn the screen off after this many minutes without a button press (0 = never) |
 | `[network]` | `interface` | `wlan0` | the Wi-Fi interface |
 | `[logging]` | `sessions` | `yes` | save a transcript of every shell session |
 | `[ssh]` | `port` | `1337` | Field Kit's SSH port (spruceOS's own uses 22) |
 | `[ssh]` | `keep_running` | `no` | keep SSH running after leaving the app (also set in Presets) |
 | `[ssh]` | `stop_after_idle` | `120` | minutes with nobody connected before SSH turns itself off; `0` = never |
+| `[tor]` | `start_with_app` | `no` | start remote access over Tor (and SSH) whenever Field Kit opens (see [REMOTE.md](REMOTE.md)) |
 | `[time]` | `ntp_server` | `pool.ntp.org` | NTP server |
 | `[terminal]` | `shell` | bundled `sh` | the shell for the terminal and SSH |
 | `[quick]` | `1` to `8` | | the keyboard's quick strings |

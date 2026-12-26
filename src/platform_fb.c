@@ -1,6 +1,7 @@
 /* Device backend: Linux framebuffer + evdev buttons. */
 #include "platform.h"
 #include "gfx.h"
+#include "backlight.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -23,6 +24,8 @@ static struct fb_var_screeninfo vinfo;
 static struct fb_fix_screeninfo finfo;
 static int in_fds[MAX_INPUTS], n_in, grabbed_fd = -1;
 static const fk_config *cfg_ref;
+static int bl_saved = FK_BL_DEFAULT;
+static int bl_dark;
 
 static int open_fb(void) {
     fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
@@ -61,6 +64,7 @@ int plat_init(const fk_config *cfg) {
     cfg_ref = cfg;
     if (open_fb()) { perror("fieldkit: /dev/fb0"); return -1; }
     open_inputs(cfg->grab_input);
+    bl_startup_fix(FK_LCDBL_PATH);   /* a killed run may have left it dark */
     return 0;
 }
 
@@ -92,7 +96,26 @@ void plat_present(const fk_canvas *c) {
     ioctl(fb_fd, FBIOPAN_DISPLAY, &vinfo);
 }
 
+int plat_backlight(int on) {
+    if (on) {
+        /* Only write if it is really dark: someone else may have turned it on and set a level. */
+        if (bl_dark && bl_read(FK_LCDBL_PATH) == 0) bl_on(FK_LCDBL_PATH, bl_saved);
+        bl_dark = 0;
+        return 0;
+    }
+    /* Trust the file, not our flag: it may have been overridden or an earlier write may have failed.
+     * Keep the saved level if it is already 0 and we darkened it. */
+    int cur = bl_read(FK_LCDBL_PATH);
+    if (cur == 0 && bl_dark) return 0;
+    if (bl_off(FK_LCDBL_PATH, &bl_saved)) return -1;
+    bl_dark = 1;
+    return 0;
+}
+
+int plat_backlight_lit(void) { return bl_read(FK_LCDBL_PATH) != 0; }
+
 void plat_shutdown(void) {
+    plat_backlight(1);
     if (grabbed_fd >= 0) ioctl(grabbed_fd, EVIOCGRAB, 0);
     for (int i = 0; i < n_in; i++) close(in_fds[i]);
     n_in = 0;
